@@ -41,7 +41,7 @@ import gymnasium as gym
 import numpy as np
 from stable_baselines3 import PPO
 
-TRAIN_STEPS = int(sys.argv[1]) if len(sys.argv) > 1 else 200_000
+TRAIN_STEPS = 200_000
 N_EVAL = 100
 SUCCESS_DIST = 0.03
 P = np.array([0.0, 0.15])          # the "proxy" spot used during narrow training (away from the arm's rest pose)
