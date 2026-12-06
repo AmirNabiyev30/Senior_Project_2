@@ -1,5 +1,8 @@
 .venv/
 __pycache__/
 *.py[cod]
+.DS_Store
 results/week4/models/
+results/week5/models/
+results/week5_smoke/
 ppo_*.zip

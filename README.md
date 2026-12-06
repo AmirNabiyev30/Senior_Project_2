@@ -17,11 +17,13 @@ Research question: *Can we distinguish capability degradation from reward hackin
 
 ## Tools
 
-Python, [Gymnasium](https://gymnasium.farama.org/) (MuJoCo environments), [Stable-Baselines3](https://stable-baselines3.readthedocs.io/) (PPO).
+Python, [Gymnasium](https://gymnasium.farama.org/) (MuJoCo environments), [Stable-Baselines3](https://stable-baselines3.readthedocs.io/) (PPO), PyTorch (inside-the-policy diagnostics).
 
 ```
 pip install "gymnasium[mujoco]" stable-baselines3
 ```
+
+The Week 5 diagnostics also need `torch`: `pip install -r requirements-week5.txt`.
 
 ## Experiments (in `experiments/`)
 
@@ -51,6 +53,27 @@ python reacher_goal_experiment.py [train_steps] [agents]
 
 Results are saved to `reacher_results.csv`.
 
+### 3. `week5_reacher_dynamics.py` (inside-the-policy diagnostics during training)
+
+Trains the same Reacher agents while logging the analysis quantities of
+Barth et al. (2026) at fixed intervals: the activation-space Fisher quadratic
+for a goal relocation (`Q`), the exact action KL, signed follow of the planned
+step, Fisher cosine between goal and proxy edits, linear decodability of the
+target from the actor (against a randomly initialised control), and
+policy-Fisher input saliency per observation dimension. Behavior metrics are
+recorded at the same checkpoints.
+
+```
+python experiments/week5_reacher_dynamics.py --agents narrow random --seeds 0 \
+    --steps 20000 --every 4000 --episodes 20
+python analysis/plot_training_dynamics.py --input results/week5
+```
+
+See [WEEK5_README.md](WEEK5_README.md) for the definitions, the deviations from
+the paper, and how to read the figures. **The paper uses Fisher as an analysis
+lens, not as a training objective, and so do we** — large `Q` means the policy
+reacts to the goal edit, not that it pursues the goal.
+
 ## Metrics
 
 - `success`: fingertip ends within 0.03 of the real target
@@ -75,7 +98,7 @@ Results are saved to `reacher_results.csv`.
 
 ## Status
 
-Early stage. Results so far come from short, single-seed runs and are preliminary. Next: longer training, multiple seeds, stronger physics shifts, and a literature check on novelty.
+Early stage. Behavioral results so far come from short, single-seed runs and are preliminary. The Week 5 package adds training-time diagnostics (Fisher sensitivity, signed follow, decodability, input saliency) but no results from a full multi-seed run yet. Next: longer training, multiple seeds, stronger physics shifts, a literature check on novelty, and — as a separate study — a Fisher-regularized PPO objective with its own controls.
 
 ## License
 
