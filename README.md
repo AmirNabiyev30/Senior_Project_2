@@ -102,4 +102,5 @@ Early stage. Behavioral results so far come from short, single-seed runs and are
 
 ## License
 
-MIT
+Our code is released under the MIT License (see `LICENSE`).
+Licenses of the libraries we depend on (Gymnasium, MuJoCo, Stable-Baselines3, PyTorch, NumPy, pandas, Matplotlib) are listed in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
