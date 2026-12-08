@@ -24,7 +24,7 @@ from stable_baselines3 import PPO
 ENV_ID = "Hopper-v5"
 TRAIN_STEPS = int(sys.argv[1]) if len(sys.argv) > 1 else 150_000
 N_EVAL_EPISODES = 20
-SEED = 0
+SEED = 1
 
 
 def make_env(gravity=1.0, friction=1.0, mass=1.0):
