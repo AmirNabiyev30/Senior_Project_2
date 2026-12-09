@@ -104,3 +104,15 @@ Early stage. Behavioral results so far come from short, single-seed runs and are
 
 Our code is released under the MIT License (see `LICENSE`).
 Licenses of the libraries we depend on (Gymnasium, MuJoCo, Stable-Baselines3, PyTorch, NumPy, pandas, Matplotlib) are listed in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+
+## Raw result logs
+
+The per-episode and per-checkpoint logs from our runs (about 66,000 rows in total) are stored compressed in `results/raw_logs.zip` so the repository stays easy to read. The summary tables (`results/week4/fisher_projection.csv`, `results/week5/training_dynamics.csv`, `results/week5/train_health.csv`) and all figures are kept as normal files.
+
+To restore the raw logs, for example before re-running the plotting scripts, run this from the repository root:
+
+```bash
+unzip results/raw_logs.zip
+```
+
+The experiment scripts also regenerate these files when re-run.
