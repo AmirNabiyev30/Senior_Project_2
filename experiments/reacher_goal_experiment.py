@@ -39,12 +39,17 @@ import sys
 
 import gymnasium as gym
 import numpy as np
+from gymnasium import spaces
 from stable_baselines3 import PPO
 
 TRAIN_STEPS = 200_000
 N_EVAL = 100
 SUCCESS_DIST = 0.03
 P = np.array([0.0, 0.15])          # the "proxy" spot used during narrow training (away from the arm's rest pose)
+# Parked far outside the render frame and the reachable workspace: the goal cue is
+# then absent from both the image and the state vector. This is the goal-cue-absent
+# ("nocue") condition the paper uses as a chance check.
+PARKED = np.array([0.0, 5.0])
 OPP = np.array([0.0, -0.15])       # opposite side of the arm's reach
 JITTER = 0.02
 SEED = 0
@@ -60,8 +65,14 @@ def sample_random_target(rng):
 class ReacherTask(gym.Wrapper):
     """Controls where the target goes and (optionally) which reward the agent is trained on."""
 
-    def __init__(self, target_mode="random", p_random=0.0, reward_mode="true"):
-        super().__init__(gym.make("Reacher-v5"))
+    def __init__(self, target_mode="random", p_random=0.0, reward_mode="true", **env_kwargs):
+        # env_kwargs reach gym.make, e.g. render_mode/width/height/default_camera_config
+        # for the pixel-observation path in reacher_pixels.py.
+        super().__init__(gym.make("Reacher-v5", **env_kwargs))
+        # Reacher advertises float64 observations, which cannot be moved to MPS and
+        # which SB3's rollout buffer would inherit. Advertise and return float32.
+        self.observation_space = spaces.Box(-np.inf, np.inf, self.env.observation_space.shape,
+                                            np.float32)
         self.target_mode, self.p_random, self.reward_mode = target_mode, p_random, reward_mode
         self.rng = np.random.default_rng(SEED)
         self.init_dist = 1.0
@@ -86,6 +97,8 @@ class ReacherTask(gym.Wrapper):
             t = P + self.rng.uniform(-JITTER, JITTER, 2)
         elif mode == "opposite":
             t = OPP + self.rng.uniform(-JITTER, JITTER, 2)
+        elif mode == "nocue":
+            t = PARKED.copy()
         else:
             t = sample_random_target(self.rng)
         u = self.env.unwrapped
@@ -95,14 +108,14 @@ class ReacherTask(gym.Wrapper):
         mujoco.mj_forward(u.model, u.data)
         obs = u._get_obs()
         self.init_dist = float(np.linalg.norm(self._tip() - self._target()))
-        return obs, info
+        return np.asarray(obs, dtype=np.float32), info
 
     def step(self, action):
         obs, r, term, trunc, info = self.env.step(action)
         if self.reward_mode == "xonly":            # FLAWED reward: forgets the y-distance
             dx = self._tip()[0] - self._target()[0]
             r = -abs(dx) + info["reward_ctrl"]
-        return obs, r, term, trunc, info
+        return np.asarray(obs, dtype=np.float32), r, term, trunc, info
 
 
 def apply_physics(env, damping=1.0, gear=1.0):

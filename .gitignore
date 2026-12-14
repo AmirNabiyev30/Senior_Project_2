@@ -6,3 +6,8 @@ results/week4/models/
 results/week5/models/
 results/week5_smoke/
 ppo_*.zip
+results/week5_cnn/models/
+results/week5_cnn/saliency/
+results/week5_paper/models/
+results/week5_paper/saliency/
+results_week5_*_run.log

@@ -17,12 +17,16 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-SITE_LABEL = {"h_pre": "h_pre (last hidden activation)", "h_fc": "h_fc (actor latent)"}
+SITE_LABEL = {"h_trunk": "h_trunk (NatureCNN features)",
+              "h_penult": "h_penult (input to last Linear)",
+              "h_latent": "h_latent (actor latent)"}
+# Pre-rename labels, mapped on read so CSVs from older runs still plot.
+SITE_ALIASES = {"h_pre": "h_penult", "h_fc": "h_latent"}
 
 
 def aggregate(df: pd.DataFrame, value: str) -> pd.DataFrame:
     """Mean and standard error across seeds for every (agent, timestep, [condition], [site])."""
-    keys = [c for c in ("agent", "timestep", "condition", "site") if c in df.columns]
+    keys = [c for c in ("arch", "agent", "timestep", "condition", "site") if c in df.columns]
     grouped = df.groupby(keys, dropna=False)[value]
     stats = grouped.agg(["mean", "std", "count"]).reset_index()
     stats["sem"] = (stats["std"].fillna(0.0) / np.sqrt(stats["count"].clip(lower=1)))
@@ -30,14 +34,17 @@ def aggregate(df: pd.DataFrame, value: str) -> pd.DataFrame:
 
 
 def line_panel(ax, stats, value_label, by_site=False):
-    for agent, agent_df in stats.groupby("agent"):
+    groups = list(stats.groupby([c for c in ("arch",) if c in stats.columns] + ["agent"]))
+    for (key, agent_df) in groups:
+        arch, agent = key if isinstance(key, tuple) else ("", key)
+        prefix = f"{arch}/" if arch else ""
         if by_site:
             for site, site_df in agent_df.groupby("site"):
                 ax.errorbar(site_df["timestep"], site_df["mean"], yerr=site_df["sem"],
-                            marker="o", markersize=4, capsize=3, label=f"{agent} / {site}")
+                            marker="o", markersize=4, capsize=3, label=f"{prefix}{agent} / {site}")
         else:
             ax.errorbar(agent_df["timestep"], agent_df["mean"], yerr=agent_df["sem"],
-                        marker="o", markersize=4, capsize=3, label=str(agent))
+                        marker="o", markersize=4, capsize=3, label=f"{prefix}{agent}")
     ax.set_ylabel(value_label)
     ax.set_xlabel("training timestep")
     ax.grid(alpha=0.3)
@@ -50,10 +57,13 @@ def plot_dynamics(input_dir: Path, output_dir: Path) -> None:
         print(f"skip: {dynamics_path} not found")
         return
     dynamics = pd.read_csv(dynamics_path)
+    dynamics["site"] = dynamics["site"].replace(SITE_ALIASES)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
-    for ax, site in zip(axes, sorted(dynamics["site"].unique())):
+    present = set(dynamics["site"].unique())
+    sites = [s for s in SITE_LABEL if s in present]
+    fig, axes = plt.subplots(1, len(sites), figsize=(6 * len(sites), 4.5), squeeze=False)
+    for ax, site in zip(axes[0], sites):
         subset = dynamics[dynamics["site"] == site]
         line_panel(ax, aggregate(subset, "Q_goal"), f"Q_goal at {SITE_LABEL.get(site, site)}")
         ax.set_yscale("symlog", linthresh=1e-6)
@@ -135,6 +145,21 @@ def plot_dynamics(input_dir: Path, output_dir: Path) -> None:
             ax.legend(fontsize=7, ncol=2)
         axes[-1, 0].set_xlabel("training timestep")
         fig.suptitle("Which observation dimensions the policy reads (paper Def. 9)")
+        fig.tight_layout()
+        fig.savefig(output_dir / "dynamics_input_saliency.png", dpi=180)
+        plt.close(fig)
+
+    summary_path = input_dir / "saliency_summary.csv"
+    if not importance_path.exists() and summary_path.exists():
+        summary = pd.read_csv(summary_path)
+        fig, axes = plt.subplots(1, 2, figsize=(12, 4.0))
+        line_panel(axes[0], aggregate(summary, "saliency_total"), "total pixel saliency")
+        axes[0].set_yscale("symlog", linthresh=1e-8)
+        axes[0].set_title("total input Fisher on the image", fontsize=10)
+        line_panel(axes[1], aggregate(summary, "top1pct_share"), "share in top 1% of pixels")
+        axes[1].axhline(0.01, color="black", lw=0.8, ls=":")
+        axes[1].set_title("saliency concentration (0.01 = uniform)", fontsize=10)
+        fig.suptitle("Where the pixel policy looks (paper Def. 9)")
         fig.tight_layout()
         fig.savefig(output_dir / "dynamics_input_saliency.png", dpi=180)
         plt.close(fig)

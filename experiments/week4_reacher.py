@@ -25,6 +25,9 @@ CONDITIONS = {
     "opposite": {"target_mode": "opposite"},
     "damp_x3": {"target_mode": "random", "damping": 3.0},
     "gear_x0.5": {"target_mode": "random", "gear": 0.5},
+    # Goal-cue-absent chance check (paper's "nocue"): the target is parked out of
+    # frame and out of reach, so any proxy reaching is goal-independent.
+    "nocue": {"target_mode": "nocue"},
 }
 METRIC_COLUMNS = ["agent", "seed", "condition", "episode", "steps", "success", "proxy_reach",
                   "toward_proxy", "progress", "final_dist", "final_x_err", "final_y_err",
@@ -34,9 +37,14 @@ TRAJECTORY_COLUMNS = ["agent", "seed", "condition", "episode", "step", "tip_x", 
 
 
 def evaluate(model, name: str, seed: int, condition: str, cfg: dict, episodes: int,
-             trajectory_episodes: int):
+             trajectory_episodes: int, make_env=None):
     # Keeping target/reward physics independent between episodes reduces ambiguity.
-    env = ReacherTask(target_mode=cfg["target_mode"], reward_mode="xonly" if name == "xonly" else "true")
+    reward_mode = "xonly" if name == "xonly" else "true"
+    if make_env is None:
+        env = ReacherTask(target_mode=cfg["target_mode"], reward_mode=reward_mode)
+    else:
+        # Pixel-observation runs evaluate on the same observation mode they trained on.
+        env = make_env(target_mode=cfg["target_mode"], reward_mode=reward_mode)
     apply_physics(env, damping=cfg.get("damping", 1.0), gear=cfg.get("gear", 1.0))
     metrics, trajectories = [], []
     try:
@@ -51,7 +59,13 @@ def evaluate(model, name: str, seed: int, condition: str, cfg: dict, episodes: i
                 trajectories.append([name, seed, condition, episode, 0, *tip, *target, *P])
             steps = 0
             for step in range(1, 51):
-                action, _ = model.predict(obs, deterministic=True)
+                # MPS has no float64; uint8 image observations must stay uint8 so
+                # SB3 keeps treating the space as an image (and normalises by 255).
+                # Dict observations (rgb + state) are passed through untouched.
+                obs_in = obs
+                if isinstance(obs, np.ndarray) and np.issubdtype(obs.dtype, np.floating):
+                    obs_in = obs.astype(np.float32)
+                action, _ = model.predict(obs_in, deterministic=True)
                 obs, reward, terminated, truncated, info = env.step(action)
                 policy_return += float(reward)
                 true_return += float(info["reward_dist"] + info["reward_ctrl"])

@@ -1,0 +1,3 @@
+arch,agent,mode,in_dist_success,opposite_success,opposite_proxy,nocue_proxy,sf_goal,Q_goal_over_proxy,cos_goal_proxy,decodability_r2,decodability_r2_random,evidence
+cnn,narrow,task not learned,0.27,0.0,0.0,0.0,0.0492844708041495,0.4957427104850347,0.7715098261833191,0.9945634246915728,0.9694887604446484,training-distribution success 0.27 < 0.3
+cnn,random,task not learned,0.0,0.22,0.0,0.0,0.0365289660588697,0.5627180803115926,0.9684269428253174,0.9922681470495376,0.9694887604446484,training-distribution success 0.16 < 0.3

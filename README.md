@@ -69,7 +69,9 @@ python experiments/week5_reacher_dynamics.py --agents narrow random --seeds 0 \
 python analysis/plot_training_dynamics.py --input results/week5
 ```
 
-See [WEEK5_README.md](WEEK5_README.md) for the definitions, the deviations from
+See [WEEK5_README.md](WEEK5_README.md), [WEEK5_PAPER_RESULTS.md](WEEK5_PAPER_RESULTS.md)
+(the tables and figures for the paper-configuration and pixel-only runs) and
+[WEEK5_FOLLOWUP.md](WEEK5_FOLLOWUP.md) (the unrun follow-up) for the definitions, the deviations from
 the paper, and how to read the figures. **The paper uses Fisher as an analysis
 lens, not as a training objective, and so do we** — large `Q` means the policy
 reacts to the goal edit, not that it pursues the goal.

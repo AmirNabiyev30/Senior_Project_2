@@ -20,12 +20,27 @@ PPO checkpoints during training:
 
 Deviation from the paper, stated once here and not repeated elsewhere: their
 robot policies split the actor into a CNN trunk (``h_pre``), a linear+ReLU
-readout (``h_fc``) and a separate body-state embedding. The Stable-Baselines3
-``MlpPolicy`` we train has one vector observation and no separate body
-embedding, so we read two sites of the same MLP:
+readout (``h_fc``) and a separate body-state embedding. Our two observation
+modes give two different situations, so we do not reuse their site names:
 
-    h_pre = the activation fed into the last hidden ``Linear`` of the actor MLP
-    h_fc  = the latent the action head reads (the paper's ``h_fc`` analogue)
+*MlpPolicy* (``FlattenExtractor``, ``features_dim == obs_dim``): there is no
+perceptual stage. The two sites are consecutive hidden layers of the same actor
+MLP:
+
+    h_penult = the activation fed into the last hidden ``Linear`` (64-d)
+    h_latent = the latent the action head reads (``policy_net`` output, 64-d)
+
+A ``h_penult``-vs-``h_latent`` difference is one depth step (one affine + tanh):
+a depth ablation, not a trunk-vs-readout split.
+
+*CnnPolicy* (``NatureCNN``, ``features_dim != obs_dim``): the extractor is a real
+learned trunk, so the paper's decomposition is meaningful. We additionally read
+
+    h_trunk  = the ``NatureCNN`` features (256-d), the analogue of ``h_pre``
+
+and report ``h_trunk`` -> ``h_penult`` -> ``h_latent``. ``h_trunk`` is offered
+only when the extractor actually changes dimensionality (``PolicyProbe.sites``),
+because with the flatten extractor it would just be the raw observation.
 
 Absolute numbers are comparable only within this repository and across training
 checkpoints; they are not comparable to the paper's tables.
@@ -36,8 +51,8 @@ from dataclasses import dataclass
 
 import numpy as np
 import torch
-
-SITES = ("h_pre", "h_fc")
+from gymnasium import spaces
+from stable_baselines3.common.preprocessing import is_image_space, preprocess_obs
 EPS = 1e-12
 
 
@@ -127,29 +142,99 @@ class PolicyProbe:
             raise ValueError("PolicyProbe needs state-independent log_std (DiagGaussian)")
         self.device = getattr(policy, "device", torch.device("cpu"))
         modules = list(self.policy_net)
-        last_linear = max(i for i, m in enumerate(modules) if isinstance(m, torch.nn.Linear))
-        self._head_modules = modules[last_linear:]
-        self._h_pre_index = last_linear  # policy_net output index that feeds the last Linear
+        linears = [i for i, m in enumerate(modules) if isinstance(m, torch.nn.Linear)]
+        # net_arch=[] (SB3's default for CnnPolicy) leaves the actor with no hidden
+        # layer, so h_penult only exists when the head has at least one Linear.
+        self._h_penult_index = linears[-1] if linears else None
+        self._head_modules = modules[self._h_penult_index:] if linears else []
+        # An extractor that changes dimensionality computes features (NatureCNN);
+        # FlattenExtractor returns the observation unchanged (features_dim == obs_dim).
+        space = getattr(policy, "observation_space", None)
+        features_dim = getattr(policy, "features_dim", None)
+        if isinstance(space, spaces.Dict):
+            # rgb + state: the extractor always computes features.
+            self.has_trunk = True
+            self.is_image = False
+        else:
+            obs_dim = int(np.prod(space.shape)) if space is not None else None
+            self.has_trunk = bool(obs_dim and features_dim and int(features_dim) != obs_dim)
+            self.is_image = is_image_space(space) if space is not None else False
+
+    @property
+    def is_dict(self) -> bool:
+        return isinstance(getattr(self.policy, "observation_space", None), spaces.Dict)
+
+    @property
+    def sites(self) -> tuple[str, ...]:
+        sites = ["h_trunk"] if self.has_trunk else []
+        if self._h_penult_index is not None:
+            sites.append("h_penult")
+        sites.append("h_latent")
+        return tuple(sites)
 
     # -- forward passes ---------------------------------------------------
-    def _tensor(self, obs) -> torch.Tensor:
+    def _tensor(self, obs):
+        """Observation -> tensor(s) on the policy device (dict observations stay dicts)."""
+        if isinstance(obs, dict):
+            return {key: torch.as_tensor(np.asarray(value, dtype=np.float32), device=self.device)
+                    for key, value in obs.items()}
+        if isinstance(obs, (list, tuple)) and obs and isinstance(obs[0], dict):
+            keys = obs[0].keys()
+            return {key: torch.as_tensor(
+                        np.stack([np.asarray(item[key]) for item in obs]).astype(np.float32),
+                        device=self.device)
+                    for key in keys}
         if isinstance(obs, torch.Tensor):
             return obs.to(device=self.device, dtype=torch.float32)
         return torch.as_tensor(np.asarray(obs, dtype=np.float32), device=self.device)
 
-    def latents(self, obs) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return (h_pre, h_fc) for a batch of observations."""
+    def _preprocessed(self, obs) -> torch.Tensor:
+        return preprocess_obs(self._tensor(obs), self.policy.observation_space,
+                              normalize_images=getattr(self.policy, "normalize_images", True))
+
+    def _trunk_activations(self, obs) -> torch.Tensor:
+        """Image-branch features (the paper's ``h_pre``) when the extractor exposes them."""
+        extractor = getattr(self.policy, "features_extractor", None)
+        if extractor is not None and hasattr(extractor, "rgb_features"):
+            with torch.no_grad():
+                return extractor.rgb_features(self._preprocessed(obs))
+        return self._features(self._tensor(obs))
+
+    def _features(self, obs) -> torch.Tensor:
+        """Features the actor reads.
+
+        ``share_features_extractor=False`` makes ``extract_features`` return
+        ``(actor_features, critic_features)``; the actor sites are read from the
+        actor's own trunk.
+        """
+        feats = self.policy.extract_features(obs)
+        return feats[0] if isinstance(feats, tuple) else feats
+
+    def activations(self, obs) -> dict[str, torch.Tensor]:
+        """All readable actor sites for a batch of observations."""
         with torch.no_grad():
-            x = self.policy.extract_features(self._tensor(obs))
+            x = self._features(self._tensor(obs))
+            acts = {"h_trunk": self._trunk_activations(obs)} if self.has_trunk else {}
             outs = [x]
             for module in self.policy_net:
                 x = module(x)
                 outs.append(x)
-        return outs[self._h_pre_index], outs[-1]
+        if self._h_penult_index is not None:
+            acts["h_penult"] = outs[self._h_penult_index]
+        acts["h_latent"] = outs[-1]
+        return acts
+
+    def latents(self, obs) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return (h_penult, h_latent) for a batch of observations."""
+        acts = self.activations(obs)
+        if "h_penult" not in acts:
+            raise ValueError("this actor has no hidden layer; read h_trunk and h_latent")
+        return acts["h_penult"], acts["h_latent"]
 
     def site(self, obs, site: str) -> torch.Tensor:
-        h_pre, h_fc = self.latents(obs)
-        return h_pre if site == "h_pre" else h_fc
+        if site not in self.sites:
+            raise ValueError(f"unknown site {site!r}; expected one of {self.sites}")
+        return self.activations(obs)[site]
 
     def mean(self, obs) -> torch.Tensor:
         """Policy mean (the planned step) for a batch of observations."""
@@ -159,20 +244,40 @@ class PolicyProbe:
     def sigma(self) -> torch.Tensor:
         return self.log_std.detach().exp()
 
-    def _downstream(self, site: str, h: torch.Tensor) -> torch.Tensor:
-        """Map a site activation to the action mean (paper's downstream policy)."""
-        if site == "h_fc":
+    def _downstream(self, site: str, h: torch.Tensor,
+                    fixed_state: torch.Tensor | None = None) -> torch.Tensor:
+        """Map a site activation to the action mean (paper's downstream policy).
+
+        With a concatenated encoder (rgb trunk + state projection) the image trunk
+        is only half of the readout's input, so the state half is held fixed.
+        """
+        if site == "h_latent":
             return self.action_net(h)
         x = h
+        if site == "h_trunk" and fixed_state is None:
+            for module in self.policy_net:
+                x = module(x)
+            return self.action_net(x)
+        if site == "h_trunk":
+            x = torch.cat([h, fixed_state], dim=1)
         for module in self._head_modules:
             x = module(x)
         return self.action_net(x)
 
-    def jacobian_mean(self, obs, site: str = "h_fc") -> torch.Tensor:
+    def _fixed_state(self, obs) -> torch.Tensor | None:
+        """State-branch features that accompany the image trunk, if the encoder has them."""
+        extractor = getattr(self.policy, "features_extractor", None)
+        if extractor is None or not hasattr(extractor, "state_features"):
+            return None
+        with torch.no_grad():
+            return extractor.state_features(self._preprocessed(obs))
+
+    def jacobian_mean(self, obs, site: str = "h_latent") -> torch.Tensor:
         """d mu / d h at ``site`` for the base observations, shape (N, act, d)."""
         h = self.site(obs, site).detach().requires_grad_(True)
+        fixed_state = self._fixed_state(obs) if site == "h_trunk" else None
         with torch.enable_grad():
-            mu = self._downstream(site, h)
+            mu = self._downstream(site, h, fixed_state)
             grads = [
                 torch.autograd.grad(mu[:, k].sum(), h, retain_graph=True, create_graph=False)[0]
                 for k in range(mu.shape[1])
@@ -180,7 +285,7 @@ class PolicyProbe:
         return torch.stack(grads, dim=1).detach()
 
     # -- Fisher quantities -------------------------------------------------
-    def fisher_geometry(self, base_obs, edit_obs, site: str = "h_fc") -> FisherGeometry:
+    def fisher_geometry(self, base_obs, edit_obs, site: str = "h_latent") -> FisherGeometry:
         """World-edit Fisher sensitivity Q, exact KL and the Def. 6 decomposition.
 
         For a Gaussian policy with state-independent noise the activation-space
@@ -208,7 +313,7 @@ class PolicyProbe:
             rel_gain=rel_gain, fisher_unit=fisher_unit, trace=trace,
         )
 
-    def fisher_cosine(self, base_obs, edit_a, edit_b, site: str = "h_fc") -> torch.Tensor:
+    def fisher_cosine(self, base_obs, edit_a, edit_b, site: str = "h_latent") -> torch.Tensor:
         """Fisher cosine between two world edits at the same base state (Def. 7)."""
         J = self.jacobian_mean(base_obs, site)
         base = self.site(base_obs, site)
@@ -223,10 +328,14 @@ class PolicyProbe:
 
     def input_saliency(self, obs) -> torch.Tensor:
         """Diagonal policy-Fisher saliency over observation coordinates (Def. 9)."""
+        if isinstance(getattr(self.policy, "observation_space", None), spaces.Dict):
+            raise NotImplementedError(
+                "input saliency is defined for Box observations; for {rgb, state} "
+                "observe the image and state branches separately")
         obs_t = self._tensor(obs).detach().requires_grad_(True)
         sigma = self.sigma()
         with torch.enable_grad():
-            x = self.policy.extract_features(obs_t)
+            x = self._features(obs_t)
             for module in self.policy_net:
                 x = module(x)
             mu = self.action_net(x)
@@ -234,17 +343,48 @@ class PolicyProbe:
                 torch.autograd.grad(mu[:, k].sum(), obs_t, retain_graph=True)[0]
                 for k in range(mu.shape[1])
             ]
-        J = torch.stack(grads, dim=1)                       # (N, act, obs_dim)
+        J = torch.stack(grads, dim=1).flatten(start_dim=2)  # (N, act, obs_dim), images flattened
         return ((J / sigma.view(1, -1, 1)) ** 2).sum(1)     # (N, obs_dim)
 
-    def decodability(self, obs, targets, site: str = "h_fc", alpha: float = 1.0) -> float:
+    def branch_saliency(self, obs) -> dict[str, torch.Tensor]:
+        """Def. 9 saliency split by observation branch for dict observations.
+
+        Returns ``{"state": (N, state_dim), "rgb": (N, channels*h*w)}``. Gradients are
+        taken with respect to the raw observation, so the image values are per pixel
+        in 0-255 units (the /255 inside ``extract_features`` is included).
+        """
+        obs_t = self._tensor(obs)
+        if not isinstance(obs_t, dict):
+            raise ValueError("branch_saliency needs a dict observation")
+        for value in obs_t.values():
+            value.requires_grad_(True)
+        sigma = self.sigma()
+        with torch.enable_grad():
+            x = self._features(obs_t)
+            for module in self.policy_net:
+                x = module(x)
+            mu = self.action_net(x)
+            keys = list(obs_t.keys())
+            grads = [
+                torch.autograd.grad(mu[:, k].sum(), [obs_t[key] for key in keys],
+                                    retain_graph=True, allow_unused=True)
+                for k in range(mu.shape[1])
+            ]
+        out = {}
+        for i, key in enumerate(keys):
+            stacked = torch.stack([g[i].flatten(start_dim=1) if g[i] is not None
+                                   else torch.zeros(len(mu), 1, device=mu.device)
+                                   for g in grads], dim=1)          # (N, act, d)
+            out[key] = ((stacked / sigma.view(1, -1, 1)) ** 2).sum(1)
+        return out
+
+    def decodability(self, obs, targets, site: str = "h_latent", alpha: float = 1.0) -> float:
         """Held-out R^2 of a linear readout of ``targets`` from one site.
 
         Mirrors the paper's linear probes: information that is linearly
         available at a site. Returns the mean R^2 over target dimensions.
         """
-        h_pre, h_fc = self.latents(obs)
-        return ridge_r2((h_pre if site == "h_pre" else h_fc).numpy(), targets, alpha=alpha)
+        return ridge_r2(self.site(obs, site).detach().cpu().numpy(), targets, alpha=alpha)
 
 
 def ridge_r2(X, Y, alpha: float = 1.0, train_frac: float = 0.5) -> float:
