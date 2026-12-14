@@ -2,7 +2,7 @@
 
 The training-time diagnostics use ``--probe-states 128`` to keep the callback
 cheap. That is fewer samples than the CNN trunk's width (256), so the ridge
-readout overfits and reports negative held-out R^2 for ``h_trunk``. This script
+readout overfits and reports negative held-out R^2 for ``h_fc``/``h_pre``. This script
 re-measures decodability (and, for pixel policies, where the saliency sits) on a
 finished checkpoint with as many states as you ask for.
 
@@ -36,28 +36,41 @@ def build_bank(factory, states: int, seed_base: int = 70_000):
             targets.append(env._target())
     finally:
         env.close()
-    return np.asarray(obs), np.asarray(targets, dtype=float)
+    if obs and isinstance(obs[0], dict):
+        stacked = {key: np.stack([np.asarray(item[key]) for item in obs]) for key in obs[0]}
+    else:
+        stacked = np.asarray(obs, dtype=np.float32)
+    return stacked, np.asarray(targets, dtype=float)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model", type=Path, required=True)
-    parser.add_argument("--arch", choices=["mlp", "cnn"], default="mlp")
+    parser.add_argument("--arch", choices=["mlp", "cnn", "paper"], default="mlp")
     parser.add_argument("--states", type=int, default=1024)
-    parser.add_argument("--size", type=int, default=96, help="frame size for --arch cnn")
+    parser.add_argument("--size", type=int, default=None,
+                        help="frame size for --arch cnn (96) or paper (128)")
     parser.add_argument("--n-stack", type=int, default=2)
     parser.add_argument("--alphas", type=float, nargs="+", default=[0.1, 1.0, 10.0])
     parser.add_argument("--saliency-map", type=Path, default=None,
                         help="write the mean pixel saliency heatmap here (cnn only)")
+    parser.add_argument("--output", type=Path, default=None,
+                        help="write per-site decodability rows to this CSV")
     args = parser.parse_args()
 
     from stable_baselines3 import PPO
 
-    if args.arch == "cnn":
+    if args.arch == "paper":
+        from reacher_pixels import make_paper_env
+
+        size = args.size or 128
+        factory = lambda **kw: make_paper_env(size=size, **kw)  # noqa: E731
+    elif args.arch == "cnn":
         from reacher_pixels import make_pixel_env
 
-        factory = lambda **kw: make_pixel_env(size=args.size, n_stack=args.n_stack, **kw)  # noqa: E731
+        size = args.size or 96
+        factory = lambda **kw: make_pixel_env(size=size, n_stack=args.n_stack, **kw)  # noqa: E731
     else:
         from reacher_goal_experiment import ReacherTask
 
@@ -68,12 +81,21 @@ def main() -> None:
     print(f"model={args.model.name} sites={probe.sites} is_image={probe.is_image}")
 
     obs, targets = build_bank(factory, args.states)
+    rows = []
     for site in probe.sites:
         feats = probe.site(obs, site).detach().cpu().numpy()
-        row = []
-        for alpha in args.alphas:
-            row.append(f"alpha={alpha:g}: R2={ridge_r2(feats, targets, alpha=alpha):+.3f}")
+        scores = {alpha: ridge_r2(feats, targets, alpha=alpha) for alpha in args.alphas}
+        row = [f"alpha={alpha:g}: R2={scores[alpha]:+.3f}" for alpha in args.alphas]
         print(f"  {site:9s} dim={feats.shape[1]:4d} | " + "  ".join(row))
+        rows.append({"model": args.model.name, "arch": args.arch, "site": site,
+                     "dim": feats.shape[1],
+                     **{f"r2_alpha_{str(a).replace('.', 'p')}": v for a, v in scores.items()}})
+    if args.output:
+        import pandas as pd
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(rows).to_csv(args.output, index=False)
+        print(f"  wrote {args.output}")
 
     rng = np.random.default_rng(0)
     noise = rng.normal(size=targets.shape)

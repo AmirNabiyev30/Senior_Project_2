@@ -9,11 +9,11 @@ intervals, next to the behavioral metrics already used in Week 4.
 Two observation modes are supported:
 
 ``--arch mlp`` (default)
-    10-dim vector observation, ``MlpPolicy``. Sites: ``h_penult``, ``h_latent``.
+    10-dim vector observation, ``MlpPolicy``. Sites: ``h_penult``, ``a_hid``.
 ``--arch cnn``
     96x96 RGB frames from a fixed top-down camera, stacked 2 frames deep, with a
     Stable-Baselines3 ``NatureCNN`` trunk (256-d) and a 64/64 MLP head. Sites:
-    ``h_trunk``, ``h_penult``, ``h_latent``. Rendering happens in-process, so the
+    ``h_fc``, ``h_penult``, ``a_hid``. Rendering happens in-process, so the
     vectorised env is ``DummyVecEnv``; ``SubprocVecEnv`` cannot hold a MuJoCo GL
     context in the child processes.
 
@@ -160,7 +160,7 @@ def run_one(arch: str, agent: str, seed: int, args, output: Path, factory) -> No
                              share_features_extractor=True)
     elif arch == "cnn":
         # CnnPolicy defaults to net_arch=[], i.e. the action head reads the CNN
-        # features directly; request the MLP head so h_penult/h_latent exist.
+        # features directly; request the MLP head so h_penult/a_hid exist.
         from reacher_pixels import ReacherCNN
 
         extractor = ReacherCNN if args.extractor == "reacher" else None

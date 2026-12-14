@@ -17,11 +17,13 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-SITE_LABEL = {"h_trunk": "h_trunk (NatureCNN features)",
+SITE_LABEL = {"h_pre": "h_pre (conv features)",
+              "h_fc": "h_fc (image branch)",
+              "h_concat": "h_concat (readout input)",
               "h_penult": "h_penult (input to last Linear)",
-              "h_latent": "h_latent (actor latent)"}
+              "a_hid": "a_hid (actor hidden)"}
 # Pre-rename labels, mapped on read so CSVs from older runs still plot.
-SITE_ALIASES = {"h_pre": "h_penult", "h_fc": "h_latent"}
+SITE_ALIASES = {"h_trunk": "h_fc", "h_latent": "a_hid"}
 
 
 def aggregate(df: pd.DataFrame, value: str) -> pd.DataFrame:

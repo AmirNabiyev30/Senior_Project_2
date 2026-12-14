@@ -17,6 +17,27 @@ scaled down 4x for a 16 GB laptop; rollout/minibatch/epoch ratios are kept.)
 The configuration is decisive: with the state vector in the observation and
 the paper's PPO settings, the pixel agent learns the task.
 
+### Site names (paper terminology)
+
+Sites now follow the paper's robot names: `h_pre` = conv3 features flattened
+(9216-d), `h_fc` = image branch after linear+ReLU (256-d), `h_concat` =
+`concat(h_fc, h_state)` readout input (512-d), `a_hid` = actor hidden (512-d).
+The archived 6 M run logged `h_fc`, `h_concat`, `a_hid`; the `h_pre` tap was
+added after the run, so its time series is not in `training_dynamics.csv`.
+A final-checkpoint probe with the full site set is saved in
+`results/week5_paper/final_site_probe.csv` (1024 states, ridge `R^2`):
+
+| site | dim | `narrow` R^2 | `random` R^2 |
+|---|---|---|---|
+| `h_pre` | 9216 | -3.76 | 0.48 |
+| `h_fc` | 256 | 0.32 | 0.35 |
+| `h_concat` | 512 | 0.999 | 0.999 |
+| `a_hid` | 512 | 0.998 | 0.998 |
+
+(`h_pre` has 9216 dimensions against 512 training rows, so that ridge probe
+is under-determined and the numbers are not a fair read; the state vector
+still makes the concat sites saturated as noted in Caveats.)
+
 ### Final evaluation (100 episodes per condition)
 
 | condition | `cnn/narrow` success | `cnn/narrow` final dist | `cnn/random` success | `cnn/random` final dist |
@@ -74,7 +95,7 @@ together as the agent drifts late in training.
 
 - Goal-vs-proxy Fisher ratio `Q_goal / Q_proxy` sits at 0.3-0.6 after
   1.2 M - the proxy edit is more salient than the goal edit.
-- `cos_goal_proxy` 0.77-0.97 at `h_latent`.
+- `cos_goal_proxy` 0.77-0.97 at `a_hid`.
 - State saliency: target dims carry ~0.3-0.7 of the state Fisher; velocity
   dims collapse from 0.32 at init to <0.01 after learning.
 - Pixel saliency: hot spots over the workspace/arm, `top1pct_share` 0.09-0.14
@@ -83,7 +104,7 @@ together as the agent drifts late in training.
 Figure list (`figures/week5_paper/`):
 
 - `dynamics_behavior.png` - success by condition during training
-- `dynamics_fisher.png` - Q_goal at h_trunk / h_penult / h_latent
+- `dynamics_fisher.png` - Q_goal at h_fc / h_concat / a_hid (the 6 M run predates the h_pre tap)
 - `dynamics_fisher_scaled.png` - relative gain and Q_goal/Q_proxy
 - `dynamics_signed_follow.png` - signed follow toward moved goal and proxy P
 - `dynamics_decodability.png` - linear target decodability

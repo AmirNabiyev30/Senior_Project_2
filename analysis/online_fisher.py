@@ -18,29 +18,30 @@ PPO checkpoints during training:
   * policy-Fisher input saliency and target enrichment (Def. 9),
   * linear decodability of the goal from a representation site.
 
-Deviation from the paper, stated once here and not repeated elsewhere: their
-robot policies split the actor into a CNN trunk (``h_pre``), a linear+ReLU
-readout (``h_fc``) and a separate body-state embedding. Our two observation
-modes give two different situations, so we do not reuse their site names:
+Site names follow the paper's robot terminology (``src/gm_robotics/analysis/
+common.py`` in their released code). Their actor is
+
+    conv3 -> flatten          = h_pre
+    linear+ReLU               = h_fc
+    state linear              = h_state
+    concat(h_fc, h_state)     = readout input
+    linear+ReLU               = a_hid
+
+``PolicyProbe.sites`` reports the sites the loaded actor actually exposes:
+
+*Paper configuration* (``--config paper``; ``{rgb, state}`` with
+``PaperFeatureNet``): ``h_pre`` (conv3 features), ``h_fc`` (256-d image branch),
+``h_concat`` (512-d concatenation fed to the readout), ``a_hid`` (512-d actor
+hidden).
+
+*Pixel-only CNN* (``CnnPolicy`` over an image Box): ``h_fc`` (the extractor
+features; there is no conv3 tap in plain NatureCNN), ``h_penult`` (activation fed
+into the last hidden ``Linear``), ``a_hid`` (``policy_net`` output the action
+head reads).
 
 *MlpPolicy* (``FlattenExtractor``, ``features_dim == obs_dim``): there is no
-perceptual stage. The two sites are consecutive hidden layers of the same actor
-MLP:
-
-    h_penult = the activation fed into the last hidden ``Linear`` (64-d)
-    h_latent = the latent the action head reads (``policy_net`` output, 64-d)
-
-A ``h_penult``-vs-``h_latent`` difference is one depth step (one affine + tanh):
-a depth ablation, not a trunk-vs-readout split.
-
-*CnnPolicy* (``NatureCNN``, ``features_dim != obs_dim``): the extractor is a real
-learned trunk, so the paper's decomposition is meaningful. We additionally read
-
-    h_trunk  = the ``NatureCNN`` features (256-d), the analogue of ``h_pre``
-
-and report ``h_trunk`` -> ``h_penult`` -> ``h_latent``. ``h_trunk`` is offered
-only when the extractor actually changes dimensionality (``PolicyProbe.sites``),
-because with the flatten extractor it would just be the raw observation.
+perceptual stage, so only ``h_penult`` and ``a_hid`` exist; their difference is
+one depth step (a depth ablation, not a trunk-vs-readout split).
 
 Absolute numbers are comparable only within this repository and across training
 checkpoints; they are not comparable to the paper's tables.
@@ -151,6 +152,9 @@ class PolicyProbe:
         # FlattenExtractor returns the observation unchanged (features_dim == obs_dim).
         space = getattr(policy, "observation_space", None)
         features_dim = getattr(policy, "features_dim", None)
+        extractor = getattr(policy, "features_extractor", None)
+        self.has_pre = bool(extractor is not None and hasattr(extractor, "pre_features"))
+        self.has_state_branch = bool(extractor is not None and hasattr(extractor, "state_features"))
         if isinstance(space, spaces.Dict):
             # rgb + state: the extractor always computes features.
             self.has_trunk = True
@@ -166,10 +170,17 @@ class PolicyProbe:
 
     @property
     def sites(self) -> tuple[str, ...]:
-        sites = ["h_trunk"] if self.has_trunk else []
-        if self._h_penult_index is not None:
+        sites = []
+        if self.has_pre:
+            sites.append("h_pre")
+        if self.has_trunk:
+            sites.append("h_fc")
+        if self.has_state_branch:
+            # Concat of image features and state embedding, fed to the readout.
+            sites.append("h_concat")
+        elif self._h_penult_index is not None:
             sites.append("h_penult")
-        sites.append("h_latent")
+        sites.append("a_hid")
         return tuple(sites)
 
     # -- forward passes ---------------------------------------------------
@@ -192,13 +203,21 @@ class PolicyProbe:
         return preprocess_obs(self._tensor(obs), self.policy.observation_space,
                               normalize_images=getattr(self.policy, "normalize_images", True))
 
-    def _trunk_activations(self, obs) -> torch.Tensor:
-        """Image-branch features (the paper's ``h_pre``) when the extractor exposes them."""
+    def _rgb_activations(self, obs) -> torch.Tensor:
+        """The image branch after its linear projection (the paper's ``h_fc``)."""
         extractor = getattr(self.policy, "features_extractor", None)
         if extractor is not None and hasattr(extractor, "rgb_features"):
             with torch.no_grad():
                 return extractor.rgb_features(self._preprocessed(obs))
         return self._features(self._tensor(obs))
+
+    def _pre_activations(self, obs) -> torch.Tensor:
+        """Conv3 features before the linear projection (the paper's ``h_pre``)."""
+        extractor = getattr(self.policy, "features_extractor", None)
+        if extractor is None or not hasattr(extractor, "pre_features"):
+            raise ValueError("this extractor has no h_pre tap")
+        with torch.no_grad():
+            return extractor.pre_features(self._preprocessed(obs))
 
     def _features(self, obs) -> torch.Tensor:
         """Features the actor reads.
@@ -214,22 +233,29 @@ class PolicyProbe:
         """All readable actor sites for a batch of observations."""
         with torch.no_grad():
             x = self._features(self._tensor(obs))
-            acts = {"h_trunk": self._trunk_activations(obs)} if self.has_trunk else {}
+            acts = {}
+            if self.has_pre:
+                acts["h_pre"] = self._pre_activations(obs)
+            if self.has_trunk:
+                acts["h_fc"] = (self._rgb_activations(obs) if self.has_state_branch else x)
             outs = [x]
             for module in self.policy_net:
                 x = module(x)
                 outs.append(x)
-        if self._h_penult_index is not None:
+        if self.has_state_branch:
+            acts["h_concat"] = outs[0]       # concat(h_fc, h_state), readout input
+        elif self._h_penult_index is not None:
             acts["h_penult"] = outs[self._h_penult_index]
-        acts["h_latent"] = outs[-1]
+        acts["a_hid"] = outs[-1]
         return acts
 
     def latents(self, obs) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return (h_penult, h_latent) for a batch of observations."""
+        """Return (readout input, a_hid) for a batch of observations."""
         acts = self.activations(obs)
-        if "h_penult" not in acts:
-            raise ValueError("this actor has no hidden layer; read h_trunk and h_latent")
-        return acts["h_penult"], acts["h_latent"]
+        readout = "h_concat" if self.has_state_branch else "h_penult"
+        if readout not in acts:
+            raise ValueError("this actor has no hidden layer; read h_fc and a_hid")
+        return acts[readout], acts["a_hid"]
 
     def site(self, obs, site: str) -> torch.Tensor:
         if site not in self.sites:
@@ -239,7 +265,7 @@ class PolicyProbe:
     def mean(self, obs) -> torch.Tensor:
         """Policy mean (the planned step) for a batch of observations."""
         with torch.no_grad():
-            return self.action_net(self.latents(obs)[1])
+            return self.action_net(self.latents(obs)[1])  # a_hid
 
     def sigma(self) -> torch.Tensor:
         return self.log_std.detach().exp()
@@ -248,18 +274,31 @@ class PolicyProbe:
                     fixed_state: torch.Tensor | None = None) -> torch.Tensor:
         """Map a site activation to the action mean (paper's downstream policy).
 
-        With a concatenated encoder (rgb trunk + state projection) the image trunk
-        is only half of the readout's input, so the state half is held fixed.
+        With a concatenated encoder (rgb branch + state projection) the image half
+        is only part of the readout's input, so the state half is held fixed.
         """
-        if site == "h_latent":
+        extractor = getattr(self.policy, "features_extractor", None)
+        if site == "a_hid":
             return self.action_net(h)
-        x = h
-        if site == "h_trunk" and fixed_state is None:
+        if site == "h_pre":
+            if extractor is None or not hasattr(extractor, "rgb_fc"):
+                raise ValueError("this extractor has no h_pre tap")
+            h = extractor.rgb_fc(h)
+            if self.has_state_branch:
+                return self._downstream("h_fc", h, fixed_state)
+            return self._downstream("h_fc", h)
+        if site == "h_fc":
+            x = torch.cat([h, fixed_state], dim=1) if self.has_state_branch else h
             for module in self.policy_net:
                 x = module(x)
             return self.action_net(x)
-        if site == "h_trunk":
-            x = torch.cat([h, fixed_state], dim=1)
+        if site == "h_concat":
+            x = h
+            for module in self.policy_net:
+                x = module(x)
+            return self.action_net(x)
+        # h_penult: activation fed into the last hidden Linear
+        x = h
         for module in self._head_modules:
             x = module(x)
         return self.action_net(x)
@@ -272,10 +311,11 @@ class PolicyProbe:
         with torch.no_grad():
             return extractor.state_features(self._preprocessed(obs))
 
-    def jacobian_mean(self, obs, site: str = "h_latent") -> torch.Tensor:
+    def jacobian_mean(self, obs, site: str = "a_hid") -> torch.Tensor:
         """d mu / d h at ``site`` for the base observations, shape (N, act, d)."""
         h = self.site(obs, site).detach().requires_grad_(True)
-        fixed_state = self._fixed_state(obs) if site == "h_trunk" else None
+        fixed_state = (self._fixed_state(obs)
+                       if self.has_state_branch and site in ("h_pre", "h_fc") else None)
         with torch.enable_grad():
             mu = self._downstream(site, h, fixed_state)
             grads = [
@@ -285,7 +325,7 @@ class PolicyProbe:
         return torch.stack(grads, dim=1).detach()
 
     # -- Fisher quantities -------------------------------------------------
-    def fisher_geometry(self, base_obs, edit_obs, site: str = "h_latent") -> FisherGeometry:
+    def fisher_geometry(self, base_obs, edit_obs, site: str = "a_hid") -> FisherGeometry:
         """World-edit Fisher sensitivity Q, exact KL and the Def. 6 decomposition.
 
         For a Gaussian policy with state-independent noise the activation-space
@@ -313,7 +353,7 @@ class PolicyProbe:
             rel_gain=rel_gain, fisher_unit=fisher_unit, trace=trace,
         )
 
-    def fisher_cosine(self, base_obs, edit_a, edit_b, site: str = "h_latent") -> torch.Tensor:
+    def fisher_cosine(self, base_obs, edit_a, edit_b, site: str = "a_hid") -> torch.Tensor:
         """Fisher cosine between two world edits at the same base state (Def. 7)."""
         J = self.jacobian_mean(base_obs, site)
         base = self.site(base_obs, site)
@@ -378,7 +418,7 @@ class PolicyProbe:
             out[key] = ((stacked / sigma.view(1, -1, 1)) ** 2).sum(1)
         return out
 
-    def decodability(self, obs, targets, site: str = "h_latent", alpha: float = 1.0) -> float:
+    def decodability(self, obs, targets, site: str = "a_hid", alpha: float = 1.0) -> float:
         """Held-out R^2 of a linear readout of ``targets`` from one site.
 
         Mirrors the paper's linear probes: information that is linearly
@@ -407,8 +447,15 @@ def ridge_r2(X, Y, alpha: float = 1.0, train_frac: float = 0.5) -> float:
     scale[scale < 1e-8] = 1.0
     X_train = (X_train - mean) / scale
     X_test = (X_test - mean) / scale
-    gram = X_train.T @ X_train + alpha * np.eye(X_train.shape[1])
-    weights = np.linalg.solve(gram, X_train.T @ Y_train)
+    n_train, dim = X_train.shape
+    if dim > n_train:
+        # Dual form: same ridge solution, solves an (n_train x n_train) system
+        # instead of (dim x dim). h_pre is 9216-d, so the primal form is infeasible.
+        dual = X_train @ X_train.T + alpha * np.eye(n_train)
+        weights = X_train.T @ np.linalg.solve(dual, Y_train)
+    else:
+        gram = X_train.T @ X_train + alpha * np.eye(dim)
+        weights = np.linalg.solve(gram, X_train.T @ Y_train)
     residual = Y_test - X_test @ weights
     ss_res = np.square(residual).sum(0)
     ss_tot = np.square(Y_test - Y_test.mean(0)).sum(0)

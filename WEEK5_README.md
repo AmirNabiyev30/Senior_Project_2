@@ -26,36 +26,34 @@ Result summaries and the unrun follow-up are written up separately:
 | Quantity | Paper | Meaning here |
 |---|---|---|
 | `Q_goal` | Def. 4–5, Prop. 3 | Fisher quadratic `Δhᵀ F Δh` for a goal relocation. Sensitivity of the policy to the edit, **not** whether it follows the goal. |
-| `kl_goal` | §3.2 | Exact KL between the base and edited action distributions. For the Gaussian head `Q = 2·KL` exactly at `h_latent`, which the tests check. |
+| `kl_goal` | §3.2 | Exact KL between the base and edited action distributions. For the Gaussian head `Q = 2·KL` exactly at `a_hid`, which the tests check. |
 | `sf_goal` | Def. 11 | Continuous signed follow: does the edit turn the planned step from the goal's old place toward its new one? Positive = yes. |
 | `sf_proxy` | Def. 11 | Same, for an edit that moves the goal onto the narrow-training spot `P`. |
 | `rel_gain`, `fisher_unit` | Def. 6 | Scale-free versions of `Q` (per unit displacement, and in Fisher units), so checkpoints and seeds are comparable. |
 | `Q_goal_over_proxy` | — | Which cue the policy is more sensitive to. |
 | `cos_goal_proxy` | Def. 7 | Fisher cosine between the goal edit and the proxy edit at the same state. |
-| `decodability_r2` | §3.1 | Held-out ridge `R²` predicting the target `(x, y)` from `h_penult` / `h_latent`, with a **randomly initialised network of the same architecture as the control**. |
+| `decodability_r2` | §3.1 | Held-out ridge `R²` predicting the target `(x, y)` from the reported sites (`h_pre`/`h_fc`/`h_concat`/`a_hid` or `h_penult`/`a_hid`), with a **randomly initialised network of the same architecture as the control**. |
 | input saliency | Def. 9 | Diagonal policy-Fisher saliency per observation dimension, i.e. which inputs the action distribution depends on. |
 
 Sites. `PolicyProbe.sites` reports whichever sites the loaded actor actually
-exposes, so this table depends on the observation mode (see
-[Pixel-observation actor](#pixel-observation-actor-with-a-naturecnn-trunk---arch-cnn)
-below for `--arch cnn`). We deliberately do **not** reuse the paper's
-`h_pre` / `h_fc` names, because they imply a perceptual trunk and its readout:
+exposes. Names follow the paper's robot terminology (`src/gm_robotics/analysis/
+common.py` in their released code) whenever those sites exist:
 
-With `--arch mlp` (no perceptual trunk, `FlattenExtractor`):
+- `h_pre` = conv3 feature map flattened (9216-d at 128 px) - paper's `h_pre`
+- `h_fc` = image branch after its linear+ReLU projection (256-d) - paper's `h_fc`
+- `h_concat` = `concat(h_fc, h_state)` fed to the actor readout (512-d)
+- `h_penult` = hidden activation fed into the last hidden `Linear` (generic MLP head)
+- `a_hid` = actor hidden the action head reads (`policy_net` output, 512 or 64-d)
 
-- `h_penult` = activation fed into the last hidden `Linear` of the actor MLP
-  (64-d; the *first* hidden layer of the default 64/64 actor)
-- `h_latent` = latent the action head reads (`policy_net` output, 64-d)
+Which set appears depends on the actor:
 
-These two sites are one Linear+Tanh apart, so an `h_penult` vs `h_latent`
-difference is a **one-layer depth ablation**, not evidence about a trunk or a
-readout. "Which inputs the policy depends on" is measured separately by the
-Def. 9 input saliency over the 10 observation dimensions; that is the closest
-analogue of "what the policy views" for the MLP, since `FlattenExtractor` makes
-the features extractor the identity on the observation.
-
-With `--arch cnn` the trunk exists, so `h_trunk` (NatureCNN, 256-d) joins the
-list and the trunk-vs-readout reading becomes meaningful.
+- **`--config paper`** (`{rgb, state}`, `PaperFeatureNet`):
+  `h_pre` -> `h_fc` (+ `h_state`) -> `h_concat` -> `a_hid`.
+- **`--arch cnn`** (pixels-only `CnnPolicy`; plain `NatureCNN` has no conv tap):
+  `h_fc` -> `h_penult` -> `a_hid`.
+- **`--arch mlp`** (`FlattenExtractor`, no perceptual stage): `h_penult` -> `a_hid`
+  (one Linear+Tanh apart, a depth ablation; "what it views" is measured by the
+  Def. 9 input saliency over the 10 observation dimensions).
 
 The world edit relocates the Reacher target with the arm pose held fixed
 (`qpos[2:4]`, `mj_forward`), so `Δh = h(s_e) − h(s)` is the representation
@@ -95,21 +93,21 @@ identical; that is expected, not a logging bug.
 
 ## Pixel-observation actor with a NatureCNN trunk (`--arch cnn`)
 
-The vector-observation actor has no perceptual stage, so `h_penult`/`h_latent`
+The vector-observation actor has no perceptual stage, so `h_penult`/`a_hid`
 can only support a depth ablation. `--arch cnn` gives the actor a real trunk and
-makes the paper's trunk-to-readout decomposition meaningful:
+makes the trunk-to-readout decomposition meaningful:
 
 | site | what it is | dim |
 |---|---|---|
-| `h_trunk` | `NatureCNN` features (the analogue of the paper's `h_pre`) | 256 |
+| `h_fc` | `NatureCNN` image-branch features (the paper's `h_fc`; plain NatureCNN has no `h_pre` tap) | 256 |
 | `h_penult` | first hidden layer of the 64/64 MLP head | 64 |
-| `h_latent` | actor latent the action head reads | 64 |
+| `a_hid` | actor hidden the action head reads | 64 |
 
 Notes on why the setup looks the way it does:
 
 - SB3's `CnnPolicy` defaults to `net_arch=[]`, i.e. the action head reads the CNN
   features directly. We pass `net_arch=[64, 64]` so the actor is NatureCNN + MLP
-  and `h_penult`/`h_latent` exist at all.
+  and `h_penult`/`a_hid` exist at all.
 - `experiments/reacher_pixels.py` renders 96x96 frames from a **fixed top-down
   camera** (0.51 m viewport). Reacher-v5's default camera shows the 0.02 m
   target as ~1 px at 84x84, which no CNN can localise; the zoomed camera makes
@@ -128,7 +126,7 @@ Notes on why the setup looks the way it does:
   default for `--arch cnn`). With a tanh head the actor saturates on the trunk's
   unbounded ReLU features: at 120k steps the measurements became
   `fisher_trace = 0`, `mean_shift_l2 = 0`, `Q_goal = 0` while the trunk still
-  carried the goal (`decodability_r2` 0.59 at `h_trunk` vs -0.07 at `h_penult`).
+  carried the goal (`decodability_r2` 0.59 at `h_fc` vs -0.07 at `h_penult`).
   That is a dead head, not a learned loss of the goal, and it would have produced
   misleading "the goal is lost in the readout" curves. The vector baseline keeps
   tanh, so the two architectures differ in hidden activation as well as
@@ -204,7 +202,7 @@ Why this is a precision limit rather than "the CNN cannot see the target":
   roughly one cell per 0.02 m. The fingertip and the target are each 2-3 px.
 - Re-measuring the saved checkpoints with a properly sized probe
   (`analysis/checkpoint_probe.py --states 1024`) shows the pixel trunk carries
-  only a partial linear goal code: `h_trunk` R^2 = 0.41 for the `random` agent
+  only a partial linear goal code: `h_fc` R^2 = 0.41 for the `random` agent
   (control -0.02) and 0.00 for `narrow` — consistent with `narrow` never needing
   the goal, but also with too little spatial detail for fine control.
 
@@ -304,7 +302,7 @@ in ~200 k), so the advantage estimates stay noisy.
    ~6-7 M steps for one agent), so `mixed10`/`xonly` claims stay with the vector
    runs.
 3. The goal edit re-renders the newest frame (`PixelFrameStack.refresh`), so a
-   pixel policy sees the target move rather than a static frame; `h_trunk`
+   pixel policy sees the target move rather than a static frame; `h_fc`
    deltas therefore include that motion.
 
 
@@ -356,14 +354,14 @@ Figures in `figures/week5/`:
 
 ## Deviations from the paper (state these in the report)
 
-1. Our actor is a Stable-Baselines3 `MlpPolicy` over a 10-dim vector
-   observation, not the paper's NatureCNN over images, and there is no separate
-   body-state embedding. There is also no perceptual trunk: `FlattenExtractor`
-   returns the raw observation (`features_dim = 10`), so the paper's `h_pre`
-   has no analogue and is not reported. The two sites we do report are
-   consecutive hidden layers of the same actor MLP, one Linear+Tanh apart;
-   their comparison is a one-layer depth ablation. Claims about "what the
-   policy sees" rest on the input Fisher saliency, not on a site difference.
+1. The vector baseline (`--arch mlp`) is a Stable-Baselines3 `MlpPolicy` over a
+   10-dim vector observation, not the paper's NatureCNN over images, with no
+   separate body-state embedding and no perceptual trunk: `FlattenExtractor`
+   returns the raw observation (`features_dim = 10`), so `h_pre` has no
+   analogue there and only `h_penult`/`a_hid` (one Linear+Tanh apart) are
+   reported - a one-layer depth ablation. The `--config paper` mode does
+   implement the paper's encoder and sites (`h_pre`, `h_fc`, `h_concat`,
+   `a_hid`), so the paper's decomposition is only claimed for that mode.
 2. The goal edit relocates the target with the arm pose fixed, so the paper's
    `t̂_e(s_e) − t̂_e(s)` would be identically zero. We project the planned-step
    change onto the direction that rotates the goal from its **old** place to its
@@ -373,7 +371,7 @@ Figures in `figures/week5/`:
 3. Reacher's observation dims 8–9 are `fingertip − target`, so a goal edit moves
    them as well as the direct target inputs 4–5.
 4. `Q` is evaluated with the Jacobian at the base state, as in the paper, and
-   the Gaussian closed form (Prop. 3) makes `Q = 2·KL` exact at `h_latent`.
+   the Gaussian closed form (Prop. 3) makes `Q = 2·KL` exact at `a_hid`.
 5. We do **not** implement Fisher-based training, steering, rewiring, or the
    paper's discrete-action Signed Follow. This package is instrumentation only.
 

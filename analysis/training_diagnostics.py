@@ -5,7 +5,8 @@ names training dynamics as future work. This module provides an SB3 callback
 that evaluates, at fixed intervals during training:
 
   * Fisher geometry of a world edit ("move the goal"), at every actor site the
-    policy exposes (``h_trunk`` for a CNN extractor, plus ``h_penult``/``h_latent``),
+    policy exposes (paper names: ``h_pre``/``h_fc``/``h_concat``/``a_hid`` when a
+    CNN+state encoder is present, else ``h_fc``/``h_penult``/``a_hid``),
   * the exact behavioral KL and the continuous signed follow of the planned step,
   * whether the goal is linearly decodable from the actor, against a
     randomly-initialised network of the same architecture as the control,
@@ -315,7 +316,7 @@ class TrainingDynamicsCallback(BaseCallback):
             enrichment = target_enrichment(saliency, TARGET_DIMS)
 
         if self.verbose:
-            traced = next(r for r in rows if r["site"] == "h_latent")
+            traced = next(r for r in rows if r["site"] == "a_hid")
             print(f"  [{self.arch} {self.agent} seed={self.seed} t={timestep}] "
                   f"Q_goal={traced['Q_goal']:.2e} rel_gain={traced['rel_gain']:.4f} "
                   f"SF_goal={traced['sf_goal']:+.4f} SF_proxy={traced['sf_proxy']:+.4f} "

@@ -176,8 +176,10 @@ class PaperObs(gym.Wrapper):
 class PaperFeatureNet(BaseFeaturesExtractor):
     """Barth et al.'s encoder: ``NatureCNN(rgb)`` concatenated with ``Linear(state)``.
 
-    ``forward`` returns 512-d (256 image features + 256 state features). ``trunk``
-    exposes the 256-d image half, which is the analogue of the paper's ``h_pre``.
+    ``forward`` returns 512-d (256 image features + 256 state features). The
+    paper's names: ``pre_features`` = ``h_pre`` (conv3), ``rgb_features`` =
+    ``h_fc`` (image branch), ``state_features`` = ``h_state``; their concatenation
+    is the readout input.
     """
 
     def __init__(self, observation_space: spaces.Dict, features_dim: int = 512):
@@ -196,7 +198,13 @@ class PaperFeatureNet(BaseFeaturesExtractor):
         # The paper projects state with a single linear layer, no activation.
         self.state_fc = nn.Linear(int(np.prod(state_space.shape)), 256)
 
+    def pre_features(self, observations: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Conv3 features before the linear projection (the paper's ``h_pre``)."""
+        # self.cnn ends with Flatten; drop it and flatten the final conv map.
+        return self.cnn[:-1](observations["rgb"].float()).flatten(start_dim=1)
+
     def rgb_features(self, observations: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Image branch after the linear projection (the paper's ``h_fc``)."""
         return self.rgb_fc(self.cnn(observations["rgb"].float()))
 
     def state_features(self, observations: dict[str, torch.Tensor]) -> torch.Tensor:

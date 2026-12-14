@@ -51,7 +51,7 @@ def test_mlp_diagnostics_write_per_dimension_saliency(tmp_path):
     run_callback(tmp_path, ReacherTask, "mlp", "MlpPolicy", {})
 
     dynamics = pd.read_csv(tmp_path / "training_dynamics.csv")
-    assert set(dynamics["site"]) == {"h_penult", "h_latent"}
+    assert set(dynamics["site"]) == {"h_penult", "a_hid"}
     assert (dynamics["arch"] == "mlp").all()
     assert dynamics["decodability_r2"].notna().all()
 
@@ -75,7 +75,7 @@ def test_cnn_diagnostics_write_trunk_site_and_saliency_maps(tmp_path):
     run_callback(tmp_path, factory, "cnn", "CnnPolicy", policy_kwargs)
 
     dynamics = pd.read_csv(tmp_path / "training_dynamics.csv")
-    assert set(dynamics["site"]) == {"h_trunk", "h_penult", "h_latent"}
+    assert set(dynamics["site"]) == {"h_fc", "h_penult", "a_hid"}
     assert (dynamics["arch"] == "cnn").all()
     assert dynamics["decodability_r2"].notna().all()
 
