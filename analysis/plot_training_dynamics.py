@@ -17,7 +17,9 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-SITE_LABEL = {"h_pre": "h_pre (conv features)",
+SITE_LABEL = {"conv1": "conv1 (conv features)",
+              "conv2": "conv2 (conv features)",
+              "h_pre": "h_pre (conv3 features)",
               "h_fc": "h_fc (image branch)",
               "h_concat": "h_concat (readout input)",
               "h_penult": "h_penult (input to last Linear)",

@@ -193,15 +193,45 @@ class PaperFeatureNet(BaseFeaturesExtractor):
             nn.Flatten(),
         )
         with torch.no_grad():
-            n_flatten = self.cnn(torch.zeros(1, n_channels, height, width)).shape[1]
+            x = torch.zeros(1, n_channels, height, width)
+            c1 = self.cnn[1](self.cnn[0](x))
+            c2 = self.cnn[3](self.cnn[2](c1))
+            n_flatten = self.cnn[5](self.cnn[4](c2)).flatten(start_dim=1).shape[1]
+        self.conv_shapes = {"conv1": tuple(c1.shape[1:]), "conv2": tuple(c2.shape[1:])}
         self.rgb_fc = nn.Sequential(nn.Linear(n_flatten, 256), nn.ReLU())
         # The paper projects state with a single linear layer, no activation.
         self.state_fc = nn.Linear(int(np.prod(state_space.shape)), 256)
+
+    def conv1_features(self, observations: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Post-ReLU conv1 activations flattened (paper's ``conv1`` tap)."""
+        x = observations["rgb"].float()
+        x = self.cnn[1](self.cnn[0](x))
+        return x.flatten(start_dim=1)
+
+    def conv2_features(self, observations: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Post-ReLU conv2 activations flattened (paper's ``conv2`` tap)."""
+        x = observations["rgb"].float()
+        x = self.cnn[1](self.cnn[0](x))
+        x = self.cnn[3](self.cnn[2](x))
+        return x.flatten(start_dim=1)
 
     def pre_features(self, observations: dict[str, torch.Tensor]) -> torch.Tensor:
         """Conv3 features before the linear projection (the paper's ``h_pre``)."""
         # self.cnn ends with Flatten; drop it and flatten the final conv map.
         return self.cnn[:-1](observations["rgb"].float()).flatten(start_dim=1)
+
+    def conv1_to_pre(self, conv1_flat: torch.Tensor) -> torch.Tensor:
+        """Downstream of the ``conv1`` tap up to ``h_pre`` (used by the Fisher probe)."""
+        x = conv1_flat.view(-1, *self.conv_shapes["conv1"])
+        x = self.cnn[3](self.cnn[2](x))
+        x = self.cnn[5](self.cnn[4](x))
+        return x.flatten(start_dim=1)
+
+    def conv2_to_pre(self, conv2_flat: torch.Tensor) -> torch.Tensor:
+        """Downstream of the ``conv2`` tap up to ``h_pre`` (used by the Fisher probe)."""
+        x = conv2_flat.view(-1, *self.conv_shapes["conv2"])
+        x = self.cnn[5](self.cnn[4](x))
+        return x.flatten(start_dim=1)
 
     def rgb_features(self, observations: dict[str, torch.Tensor]) -> torch.Tensor:
         """Image branch after the linear projection (the paper's ``h_fc``)."""

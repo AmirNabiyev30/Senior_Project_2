@@ -39,6 +39,8 @@ Sites. `PolicyProbe.sites` reports whichever sites the loaded actor actually
 exposes. Names follow the paper's robot terminology (`src/gm_robotics/analysis/
 common.py` in their released code) whenever those sites exist:
 
+- `conv1` = post-ReLU conv1 features flattened (30752-d at 128 px)
+- `conv2` = post-ReLU conv2 features flattened (12544-d at 128 px)
 - `h_pre` = conv3 feature map flattened (9216-d at 128 px) - paper's `h_pre`
 - `h_fc` = image branch after its linear+ReLU projection (256-d) - paper's `h_fc`
 - `h_concat` = `concat(h_fc, h_state)` fed to the actor readout (512-d)
@@ -48,7 +50,7 @@ common.py` in their released code) whenever those sites exist:
 Which set appears depends on the actor:
 
 - **`--config paper`** (`{rgb, state}`, `PaperFeatureNet`):
-  `h_pre` -> `h_fc` (+ `h_state`) -> `h_concat` -> `a_hid`.
+  `conv1` -> `conv2` -> `h_pre` -> `h_fc` (+ `h_state`) -> `h_concat` -> `a_hid`.
 - **`--arch cnn`** (pixels-only `CnnPolicy`; plain `NatureCNN` has no conv tap):
   `h_fc` -> `h_penult` -> `a_hid`.
 - **`--arch mlp`** (`FlattenExtractor`, no perceptual stage): `h_penult` -> `a_hid`
@@ -58,6 +60,16 @@ Which set appears depends on the actor:
 The world edit relocates the Reacher target with the arm pose held fixed
 (`qpos[2:4]`, `mj_forward`), so `Δh = h(s_e) − h(s)` is the representation
 displacement produced by the goal change alone.
+
+The goal-absent chance condition (`nocue`) removes the goal from **both**
+observation channels: the target body is parked at `[0, 5]` (outside the camera
+viewport) and its slide-joint limits are lifted so it stays there, and the four
+goal-dependent state dims (`target_x`, `target_y`, `fingertip − target`) are
+zeroed (`GOAL_OBS_DIMS` in `experiments/reacher_goal_experiment.py`). Note:
+`results/week5_paper/behavior_dynamics.csv` and `failure_modes_over_time.csv`
+predate this fix and their `nocue` columns still used the leaky definition; the
+final-model re-check on the corrected condition gives `proxy_reach = 0.0` for
+both paper-config agents. Re-run before interpreting `nocue` in training.
 
 ## Install
 
@@ -305,6 +317,30 @@ in ~200 k), so the advantage estimates stay noisy.
    pixel policy sees the target move rather than a static frame; `h_fc`
    deltas therefore include that motion.
 
+
+## Depth probe over training checkpoints (`analysis/checkpoint_probe.py`)
+
+The paper's layerwise depth map probes goal decodability at
+`conv1`, `conv2`, `h_pre`, `h_fc`, `a_hid`. Our probe now exposes all of these
+(plus `h_concat`), and every site is scored with two controls:
+
+- **random-init network** of the same architecture (`--init-seeds 0 1 2`, the
+  paper's init control), so a high R^2 that a random network also achieves does
+  not count as the policy reading the goal;
+- **noise targets** on the same features, which catches overfitting.
+
+Ridge penalty is chosen by 5-fold CV on the train half (as in the paper) and
+features are z-scored after dropping near-dead units (`zfix`; dead conv units
+would otherwise explode on the held-out half). Example:
+
+```bash
+python analysis/checkpoint_probe.py \
+    --arch paper --model results/week5_paper/models/reacher_cnn_narrow_seed0.zip \
+    --states 1024 --output results/week5_paper/final_site_probe.csv
+```
+
+Current final-checkpoint probe (1024 states, init seeds 0/1/2):
+`results/week5_paper/final_site_probe.csv`.
 
 ## Outputs
 

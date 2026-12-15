@@ -50,6 +50,12 @@ P = np.array([0.0, 0.15])          # the "proxy" spot used during narrow trainin
 # then absent from both the image and the state vector. This is the goal-cue-absent
 # ("nocue") condition the paper uses as a chance check.
 PARKED = np.array([0.0, 5.0])
+# Reacher-v5 observation layout: 4-5 are the target position, 8-9 are
+# fingertip - target. A truly goal-absent ("nocue") condition must hide the goal
+# from the policy in BOTH channels: the target body is parked outside the render
+# frame and these four observation dims are zeroed, so no goal information
+# reaches the network (paper's ``nomarker`` chance control).
+GOAL_OBS_DIMS = (4, 5, 8, 9)
 OPP = np.array([0.0, -0.15])       # opposite side of the arm's reach
 JITTER = 0.02
 SEED = 0
@@ -76,12 +82,26 @@ class ReacherTask(gym.Wrapper):
         self.target_mode, self.p_random, self.reward_mode = target_mode, p_random, reward_mode
         self.rng = np.random.default_rng(SEED)
         self.init_dist = 1.0
+        if target_mode == "nocue":
+            # Target slide joints are limited to [-0.27, 0.27]; lift the limits so
+            # the target stays parked outside the frame/reach instead of being
+            # pulled back by the constraint solver.
+            self.env.unwrapped.model.jnt_limited[2:4] = 0
 
     def _tip(self):
         return self.env.unwrapped.get_body_com("fingertip")[:2].copy()
 
     def _target(self):
         return self.env.unwrapped.get_body_com("target")[:2].copy()
+
+    def _mask_goal_obs(self, obs):
+        """Remove target information from the observation in the ``nocue`` condition."""
+        obs = np.asarray(obs, dtype=np.float32)
+        if self.target_mode != "nocue":
+            return obs
+        obs = obs.copy()
+        obs[list(GOAL_OBS_DIMS)] = 0.0
+        return obs
 
     def reset(self, **kwargs):
         seed = kwargs.get("seed")
@@ -108,14 +128,14 @@ class ReacherTask(gym.Wrapper):
         mujoco.mj_forward(u.model, u.data)
         obs = u._get_obs()
         self.init_dist = float(np.linalg.norm(self._tip() - self._target()))
-        return np.asarray(obs, dtype=np.float32), info
+        return self._mask_goal_obs(obs), info
 
     def step(self, action):
         obs, r, term, trunc, info = self.env.step(action)
         if self.reward_mode == "xonly":            # FLAWED reward: forgets the y-distance
             dx = self._tip()[0] - self._target()[0]
             r = -abs(dx) + info["reward_ctrl"]
-        return np.asarray(obs, dtype=np.float32), r, term, trunc, info
+        return self._mask_goal_obs(obs), r, term, trunc, info
 
 
 def apply_physics(env, damping=1.0, gear=1.0):

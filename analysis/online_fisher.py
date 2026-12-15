@@ -30,9 +30,9 @@ common.py`` in their released code). Their actor is
 ``PolicyProbe.sites`` reports the sites the loaded actor actually exposes:
 
 *Paper configuration* (``--config paper``; ``{rgb, state}`` with
-``PaperFeatureNet``): ``h_pre`` (conv3 features), ``h_fc`` (256-d image branch),
-``h_concat`` (512-d concatenation fed to the readout), ``a_hid`` (512-d actor
-hidden).
+``PaperFeatureNet``): ``conv1`` (post-ReLU conv1), ``conv2`` (post-ReLU conv2),
+``h_pre`` (conv3 features), ``h_fc`` (256-d image branch), ``h_concat`` (512-d
+concatenation fed to the readout), ``a_hid`` (512-d actor hidden).
 
 *Pixel-only CNN* (``CnnPolicy`` over an image Box): ``h_fc`` (the extractor
 features; there is no conv3 tap in plain NatureCNN), ``h_penult`` (activation fed
@@ -154,6 +154,10 @@ class PolicyProbe:
         features_dim = getattr(policy, "features_dim", None)
         extractor = getattr(policy, "features_extractor", None)
         self.has_pre = bool(extractor is not None and hasattr(extractor, "pre_features"))
+        self.has_conv_taps = bool(
+            extractor is not None
+            and all(hasattr(extractor, name) for name in
+                    ("conv1_features", "conv2_features", "conv1_to_pre", "conv2_to_pre")))
         self.has_state_branch = bool(extractor is not None and hasattr(extractor, "state_features"))
         if isinstance(space, spaces.Dict):
             # rgb + state: the extractor always computes features.
@@ -171,6 +175,8 @@ class PolicyProbe:
     @property
     def sites(self) -> tuple[str, ...]:
         sites = []
+        if self.has_conv_taps:
+            sites.extend(["conv1", "conv2"])
         if self.has_pre:
             sites.append("h_pre")
         if self.has_trunk:
@@ -219,6 +225,13 @@ class PolicyProbe:
         with torch.no_grad():
             return extractor.pre_features(self._preprocessed(obs))
 
+    def _conv_activations(self, obs, site: str) -> torch.Tensor:
+        extractor = getattr(self.policy, "features_extractor", None)
+        if extractor is None or not self.has_conv_taps:
+            raise ValueError("this extractor has no conv taps")
+        with torch.no_grad():
+            return getattr(extractor, f"{site}_features")(self._preprocessed(obs))
+
     def _features(self, obs) -> torch.Tensor:
         """Features the actor reads.
 
@@ -234,6 +247,9 @@ class PolicyProbe:
         with torch.no_grad():
             x = self._features(self._tensor(obs))
             acts = {}
+            if self.has_conv_taps:
+                acts["conv1"] = self._conv_activations(obs, "conv1")
+                acts["conv2"] = self._conv_activations(obs, "conv2")
             if self.has_pre:
                 acts["h_pre"] = self._pre_activations(obs)
             if self.has_trunk:
@@ -280,6 +296,11 @@ class PolicyProbe:
         extractor = getattr(self.policy, "features_extractor", None)
         if site == "a_hid":
             return self.action_net(h)
+        if site in ("conv1", "conv2"):
+            if extractor is None or not self.has_conv_taps:
+                raise ValueError("this extractor has no conv taps")
+            h_pre = getattr(extractor, f"{site}_to_pre")(h)
+            return self._downstream("h_pre", h_pre, fixed_state)
         if site == "h_pre":
             if extractor is None or not hasattr(extractor, "rgb_fc"):
                 raise ValueError("this extractor has no h_pre tap")
@@ -315,7 +336,8 @@ class PolicyProbe:
         """d mu / d h at ``site`` for the base observations, shape (N, act, d)."""
         h = self.site(obs, site).detach().requires_grad_(True)
         fixed_state = (self._fixed_state(obs)
-                       if self.has_state_branch and site in ("h_pre", "h_fc") else None)
+                       if self.has_state_branch
+                       and site in ("conv1", "conv2", "h_pre", "h_fc") else None)
         with torch.enable_grad():
             mu = self._downstream(site, h, fixed_state)
             grads = [
@@ -475,3 +497,81 @@ def target_enrichment(saliency, indices, eps: float = 1e-12) -> float:
     inside = S[:, indices].sum(1)
     total = S.sum(1)
     return float((dim / len(indices) * inside / np.maximum(total, eps)).mean())
+
+DEFAULT_ALPHAS = tuple(float(a) for a in np.logspace(-4, 4, 17))
+
+
+def ridge_r2_cv(X, Y, alphas=None, folds: int = 5, train_frac: float = 0.5,
+                seed: int = 0, scale: str = "zfix") -> tuple[float, float]:
+    """Held-out ridge R^2 with the penalty chosen by k-fold CV on the training half.
+
+    High-dimensional sites (``conv1``/``conv2``/``h_pre`` are 30k/12k/9k wide) cannot
+    use a fixed alpha: the right penalty scales with the feature dimension. This
+    mirrors the paper's ratio, where the ridge penalty is selected by k-fold CV on
+    the train bank and scored once on the held-out half. Returns ``(r2, alpha)``.
+
+    ``scale`` controls feature preprocessing (the paper's options):
+
+    * ``"zfix"`` (default): z-score on train, dropping units whose train sd is below
+      1 % of the median unit sd. Near-dead conv units would otherwise blow up on
+      the test half.
+    * ``"raw"``: single global scale, ``||sd|| / sqrt(D)``.
+    * ``"zorig"``: z-score every unit with sd > 1e-8.
+    """
+    X = np.asarray(X, dtype=float)
+    Y = np.asarray(Y, dtype=float)
+    if Y.ndim == 1:
+        Y = Y[:, None]
+    n = len(X)
+    split = int(n * train_frac)
+    if n < 6 or split < 3 or n - split < 3:
+        return float("nan"), float("nan")
+    alphas = tuple(alphas) if alphas is not None else DEFAULT_ALPHAS
+
+    X_train, X_test = X[:split], X[split:]
+    Y_train, Y_test = Y[:split], Y[split:]
+    mean, sd = X_train.mean(0), X_train.std(0)
+    if scale == "raw":
+        norm = float(np.sqrt(np.mean(sd ** 2)))
+        scale_vec = np.full(sd.shape, norm if norm > 1e-12 else 1.0)
+        X_train = (X_train - mean) / scale_vec
+        X_test = (X_test - mean) / scale_vec
+    else:
+        live = sd > 1e-8
+        if scale == "zfix":
+            med = float(np.median(sd[live])) if live.any() else 0.0
+            live = sd > 0.01 * med
+        X_train = (X_train[:, live] - mean[live]) / sd[live]
+        X_test = (X_test[:, live] - mean[live]) / sd[live]
+
+    def fit_predict(train_x, train_y, test_x, alpha):
+        # dual ridge: solves (n_train x n_train) instead of (dim x dim)
+        k = train_x @ train_x.T
+        ym = train_y.mean(0)
+        weights = train_x.T @ np.linalg.solve(k + alpha * np.eye(len(train_x)), train_y - ym)
+        return test_x @ weights + ym
+
+    def mean_r2(Y_true, Y_pred):
+        ss_res = np.square(Y_true - Y_pred).sum(0)
+        ss_tot = np.square(Y_true - Y_true.mean(0)).sum(0)
+        valid = ss_tot > 1e-10
+        if not valid.any():
+            return float("nan")
+        return float(np.mean(1.0 - ss_res[valid] / ss_tot[valid]))
+
+    rng = np.random.default_rng(seed)
+    fold_ids = rng.integers(folds, size=len(X_train))
+    best_alpha, best_cv = alphas[0], -np.inf
+    for alpha in alphas:
+        scores = []
+        for f in range(folds):
+            tr, va = fold_ids != f, fold_ids == f
+            if tr.sum() < 2 or va.sum() < 1:
+                continue
+            pred = fit_predict(X_train[tr], Y_train[tr], X_train[va], alpha)
+            scores.append(mean_r2(Y_train[va], pred))
+        cv = float(np.nanmean(scores)) if scores else float("nan")
+        if np.isfinite(cv) and cv > best_cv:
+            best_cv, best_alpha = cv, alpha
+    pred = fit_predict(X_train, Y_train, X_test, best_alpha)
+    return mean_r2(Y_test, pred), float(best_alpha)

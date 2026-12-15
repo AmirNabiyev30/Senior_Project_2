@@ -27,16 +27,26 @@ added after the run, so its time series is not in `training_dynamics.csv`.
 A final-checkpoint probe with the full site set is saved in
 `results/week5_paper/final_site_probe.csv` (1024 states, ridge `R^2`):
 
-| site | dim | `narrow` R^2 | `random` R^2 |
-|---|---|---|---|
-| `h_pre` | 9216 | -3.76 | 0.48 |
-| `h_fc` | 256 | 0.32 | 0.35 |
-| `h_concat` | 512 | 0.999 | 0.999 |
-| `a_hid` | 512 | 0.998 | 0.998 |
+| site | dim | `narrow` R² | `narrow` init | `random` R² | `random` init | noise control |
+|---|---|---|---|---|---|---|
+| `conv1` | 30752 | 0.761 | 0.763 | 0.682 | 0.763 | -0.20 / -0.23 |
+| `conv2` | 12544 | 0.778 | 0.782 | 0.775 | 0.782 | -0.09 / -0.08 |
+| `h_pre` | 9216 | 0.805 | 0.806 | 0.782 | 0.806 | -0.04 / -0.03 |
+| `h_fc` | 256 | 0.432 | 0.470 | 0.412 | 0.470 | -0.01 / -0.01 |
+| `h_concat` | 512 | 1.000 | 1.000 | 1.000 | 1.000 | -0.01 / -0.01 |
+| `a_hid` | 512 | 0.997 | 0.999 | 0.998 | 0.999 | -0.01 / -0.01 |
 
-(`h_pre` has 9216 dimensions against 512 training rows, so that ridge probe
-is under-determined and the numbers are not a fair read; the state vector
-still makes the concat sites saturated as noted in Caveats.)
+Method: ridge alpha by 5-fold CV on the train half, `zfix` feature scaling,
+1024 states, init control = mean over three randomly initialised networks of
+the same architecture (std 0.015). Read: on the image branch the *trained*
+checkpoints are **not above the random-init control** at any site (conv1/conv2/
+h_pre ≈ 0.68-0.81 vs init 0.76-0.81; h_fc lower than init). The concat/actor
+sites are saturated because the Reacher state vector itself contains the target.
+So by the paper's "probe above init" criterion, the final checkpoints do not
+show a learned goal readout on the image branch; this is consistent with the
+late-training drift (the final checkpoint has lost most of its narrow skill).
+The same probe on the pre-drift checkpoint is not available (only final
+checkpoints were saved).
 
 ### Final evaluation (100 episodes per condition)
 

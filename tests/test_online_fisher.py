@@ -311,7 +311,7 @@ def test_probe_reads_paper_sites_with_q_equals_two_kl():
         policy = PPO("MultiInputPolicy", env, seed=0, device="cpu",
                      policy_kwargs=policy_kwargs).policy
         probe = PolicyProbe(policy)
-        assert probe.sites == ("h_pre", "h_fc", "h_concat", "a_hid")
+        assert probe.sites == ("conv1", "conv2", "h_pre", "h_fc", "h_concat", "a_hid")
         assert probe.has_trunk and not probe.is_image
 
         obs = [env.reset(seed=i)[0] for i in range(3)]
@@ -330,5 +330,64 @@ def test_probe_reads_paper_sites_with_q_equals_two_kl():
             assert torch.isfinite(geometry.Q).all(), site
             assert torch.allclose(geometry.Q, 2.0 * geometry.kl, atol=1e-4), site
             assert geometry.Q.mean() > 0, site
+
+        # conv taps are post-ReLU conv maps, flattened; size 64 gives 15x15 conv1, 6x6 conv2
+        assert acts["conv1"].shape == (3, 32 * 15 * 15)
+        assert acts["conv2"].shape == (3, 64 * 6 * 6)
+        for site in ("conv1", "conv2"):
+            jac = probe.jacobian_mean(base, site)
+            assert torch.isfinite(jac).all() and jac.shape[1] == 2
     finally:
         env.close()
+
+
+def test_conv_taps_match_forward_and_reject_unknown_site():
+    """conv1/conv2 activations must feed the same downstream as the full forward."""
+    pytest.importorskip("stable_baselines3")
+    import torch as th
+    from stable_baselines3 import PPO
+
+    sys.path.insert(0, str(ROOT / "experiments"))
+    from reacher_pixels import PaperFeatureNet, make_paper_env
+
+    env = make_paper_env(target_mode="narrow", size=64)
+    try:
+        policy_kwargs = dict(features_extractor_class=PaperFeatureNet,
+                             features_extractor_kwargs=dict(features_dim=512),
+                             net_arch=[512], activation_fn=th.nn.ReLU, log_std_init=-0.5)
+        policy = PPO("MultiInputPolicy", env, seed=0, device="cpu",
+                     policy_kwargs=policy_kwargs).policy
+        probe = PolicyProbe(policy)
+        assert probe.has_conv_taps
+        obs = [env.reset(seed=i)[0] for i in range(2)]
+        base = {k: np.stack([o[k] for o in obs]) for k in obs[0]}
+        mu = probe.mean(base)
+        # flowing through conv1 -> ... -> mean must reproduce the policy mean
+        for site in ("conv1", "conv2", "h_pre", "h_fc", "h_concat"):
+            h = probe.site(base, site).detach().requires_grad_(True)
+            fixed = probe._fixed_state(base) if site in ("conv1", "conv2", "h_pre", "h_fc") else None
+            with th.enable_grad():
+                mu_site = probe._downstream(site, h, fixed)
+            assert th.allclose(mu_site, mu, atol=1e-5), site
+    finally:
+        env.close()
+
+
+def test_ridge_cv_recovers_linear_signal_with_selected_penalty():
+    from online_fisher import ridge_r2_cv
+
+    rng = np.random.default_rng(0)
+    n, dim = 600, 500
+    X = rng.normal(size=(n, dim))
+    w = rng.normal(size=(dim, 2))
+    Y = X @ w
+    Y += 0.1 * rng.normal(size=Y.shape)
+    r2, alpha = ridge_r2_cv(X, Y, folds=3)
+    assert np.isfinite(alpha) and alpha > 0
+    assert r2 > 0.5, r2
+
+
+def test_ridge_cv_returns_nan_for_tiny_banks():
+    from online_fisher import ridge_r2_cv
+
+    assert np.isnan(ridge_r2_cv(np.zeros((2, 3)), np.zeros((2, 2)))[0])
