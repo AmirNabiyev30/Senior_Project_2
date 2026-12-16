@@ -1,0 +1,4 @@
+,,sf_pre,sf_pre,sf_post_median,sf_post_median,sf_post_final,sf_post_final,sf_post_slope,sf_post_slope,Q_goal_over_proxy_final,Q_goal_over_proxy_final,cos_goal_proxy_final,cos_goal_proxy_final,rel_gain_final,rel_gain_final,decodability_final,decodability_final,decodability_random_final,decodability_random_final,final_in_dist,final_in_dist,final_opposite,final_opposite,t_half,t_half,t_sf_negative,t_sf_negative,t_opp_toward_proxy,t_opp_toward_proxy
+,,mean,std,mean,std,mean,std,mean,std,mean,std,mean,std,mean,std,mean,std,mean,std,mean,std,mean,std,mean,std,mean,std,mean,std
+arch,agent,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+mlp,mixed10,-0.0006,0.0019,-0.0713,0.0043,-0.0401,0.0352,0.0252,0.011,1.4433,1.3403,0.5749,0.2496,0.1006,0.0716,,,,,0.88,0.1058,0.0,0.0,283333.3333,28867.5135,283333.3333,28867.5135,283333.3333,28867.5135

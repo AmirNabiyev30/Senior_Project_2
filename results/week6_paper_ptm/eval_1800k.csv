@@ -1,0 +1,5 @@
+model,arch,agent,seed,condition,episodes,success,proxy_reach,toward_proxy,progress,final_dist,true_return
+reacher_cnn_narrow_seed0_step01800000.zip,paper,narrow,0,in_dist,100,0.0,0.0,0.0,0.7089744170052655,0.07497495374123857,-5.3885580051502675
+reacher_cnn_narrow_seed0_step01800000.zip,paper,narrow,0,opposite,100,0.0,0.0,0.5,0.4149863070385026,0.1515050131681488,-18.361070956573272
+reacher_cnn_narrow_seed0_step01800000.zip,paper,narrow,0,nocue,100,0.0,0.0,1.0,0.004837871290321611,4.982476013141852,-248.90296835681326
+reacher_cnn_narrow_seed0_step01800000.zip,paper,narrow,0,random,100,0.04,0.02,0.31,0.1457544044620404,0.12891999291778602,-14.828053768203961

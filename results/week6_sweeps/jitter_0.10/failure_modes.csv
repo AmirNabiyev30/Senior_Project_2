@@ -1,0 +1,2 @@
+arch,agent,mode,in_dist_success,opposite_success,opposite_proxy,nocue_proxy,sf_goal,Q_goal_over_proxy,cos_goal_proxy,decodability_r2,decodability_r2_random,evidence
+mlp,narrow,read but not followed,0.72,0.0,0.0,0.4666666666666667,0.0030248063731744997,3.1715316681436505,0.3205861300230026,0.9998725940252093,0.9999190655030532,"opposite proxy 1.00, signed follow +0.003 <= 0"

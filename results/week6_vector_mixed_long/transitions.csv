@@ -1,0 +1,4 @@
+arch,agent,seed,t_half,t_full,t_gap,t_proxy,t_nocue,t_drop,final_in_dist,final_opposite,max_in_dist
+mlp,mixed10,0,300000,400000,300000,0,300000,,0.8400000000000001,0.0,1.0
+mlp,mixed10,1,250000,350000,250000,150000,250000,,0.8,0.0,1.0
+mlp,mixed10,2,300000,400000,300000,250000,250000,,1.0,0.0,1.0

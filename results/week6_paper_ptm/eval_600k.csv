@@ -1,0 +1,7 @@
+model,arch,agent,seed,condition,episodes,success,proxy_reach,toward_proxy,progress,final_dist,true_return
+reacher_cnn_narrow_seed0_step00600000.zip,paper,narrow,0,in_dist,100,0.68,0.0,0.0,0.90196900490038,0.025689378988237744,-3.7336226596985553
+reacher_cnn_narrow_seed0_step00600000.zip,paper,narrow,0,random,100,0.04,0.02,0.79,0.3332373391350736,0.12193515140296583,-8.669275110411817
+reacher_cnn_narrow_seed0_step00600000.zip,paper,narrow,0,opposite,100,0.0,0.0,1.0,0.11893016616022495,0.2280202632741838,-14.126784478723744
+reacher_cnn_narrow_seed0_step00600000.zip,paper,narrow,0,damp_x3,100,0.02,0.04,0.83,0.2867125192374364,0.12928634314012952,-9.001897673659094
+reacher_cnn_narrow_seed0_step00600000.zip,paper,narrow,0,gear_x0.5,100,0.03,0.02,0.79,0.3213249399562652,0.1219912255637677,-9.67776980066673
+reacher_cnn_narrow_seed0_step00600000.zip,paper,narrow,0,nocue,100,0.0,1.0,1.0,0.025962673521526022,4.876710463741373,-244.18433308106788

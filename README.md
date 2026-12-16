@@ -71,10 +71,14 @@ python analysis/plot_training_dynamics.py --input results/week5
 
 See [WEEK5_README.md](WEEK5_README.md), [WEEK5_PAPER_RESULTS.md](WEEK5_PAPER_RESULTS.md)
 (the tables and figures for the paper-configuration and pixel-only runs) and
-[WEEK5_FOLLOWUP.md](WEEK5_FOLLOWUP.md) (the unrun follow-up) for the definitions, the deviations from
-the paper, and how to read the figures. **The paper uses Fisher as an analysis
-lens, not as a training objective, and so do we** — large `Q` means the policy
-reacts to the goal edit, not that it pursues the goal.
+[WEEK5_FOLLOWUP.md](WEEK5_FOLLOWUP.md) (the original follow-up plan) for the
+definitions and deviations from the paper. **Week 6 executes that plan:**
+[WEEK6_README.md](WEEK6_README.md) has the dense 3-seed training dynamics, the
+causal sweeps, the long `random`/`narrow`/`mixed10` controls, the 3-hour
+paper-configuration CNN run, and the failure-mode results. **The paper uses
+Fisher as an analysis lens, not as a training objective, and so do we** — large
+`Q` means the policy reacts to the goal edit, not that it pursues the goal;
+signed follow (`SF_goal`) carries the direction.
 
 ## Metrics
 
@@ -100,7 +104,17 @@ reacts to the goal edit, not that it pursues the goal.
 
 ## Status
 
-Early stage. Behavioral results so far come from short, single-seed runs and are preliminary. The Week 5 package adds training-time diagnostics (Fisher sensitivity, signed follow, decodability, input saliency) but no results from a full multi-seed run yet. Next: longer training, multiple seeds, stronger physics shifts, a literature check on novelty, and — as a separate study — a Fisher-regularized PPO objective with its own controls.
+Week 6 ([WEEK6_README.md](WEEK6_README.md)) has multi-seed results: 3-seed
+vector-MLP training dynamics at 1 M and 4 M, 3-seed causal sweeps at 500 k, and
+a 3-hour paper-configuration CNN (`rgb128 + state`, `gamma 0.95`) run.
+Goal misgeneralization replicates in the narrow agent (opposite-target success
+0, signed follow negative from the moment of competence); the long random
+control becomes goal-directed (opposite-target success 0.96, positive signed
+follow) and does not seek the proxy; the paper-configuration CNN shows the GM
+signature mid-run and then loses in-distribution precision late. The remaining
+gaps are multi-seed/better-converged paper CNN runs, recovery/rewiring
+experiments, a true paper benchmark (Procgen/ManiSkill need hardware we do not
+have), and the separate Fisher-regularized PPO study.
 
 ## License
 

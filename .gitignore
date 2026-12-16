@@ -11,3 +11,12 @@ results/week5_cnn/saliency/
 results/week5_paper/models/
 results/week5_paper/saliency/
 results_week5_*_run.log
+results/week6_paper_ptm/models/
+results/week6_paper_ptm_short/models/
+results/week6_sweeps/*/models/
+results/week6_vector_dense/models/
+results_week6_*_run.log
+results/week6_vector_random_long/models/
+results/week6_vector_mixed_long/models/
+results/week6_vector_narrow_long/models/
+results/week6_paper_ptm/saliency/

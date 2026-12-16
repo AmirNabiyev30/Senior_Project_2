@@ -1,0 +1,2 @@
+arch,agent,mode,in_dist_success,opposite_success,opposite_proxy,nocue_proxy,sf_goal,Q_goal_over_proxy,cos_goal_proxy,decodability_r2,decodability_r2_random,evidence
+mlp,mixed,target substitution (goal not needed),1.0,0.0,0.0,1.0,-0.10630564543098645,2.3302797861953763,0.3865583688020706,0.9998807159340511,0.9999190655030532,reaches P with no goal cue 1.00

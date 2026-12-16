@@ -268,16 +268,18 @@ class TrainingDynamicsCallback(BaseCallback):
         bank = self._bank
         probe_obs, probe_targets = self._decodability
         rows = []
+        # .cpu() because the policy may run on MPS.
+        mu_base = probe.mean(bank["base"]).cpu().numpy()
+        mu_goal = probe.mean(bank["goal_edit"]).cpu().numpy()
+        mu_proxy = probe.mean(bank["proxy_edit"]).cpu().numpy()
+        sf_goal = signed_follow(mu_base, mu_goal, bank["tip"], bank["old_goal"], bank["new_goal"])
+        sf_proxy = signed_follow(mu_base, mu_proxy, bank["tip"], bank["old_goal"], bank["proxy_goal"])
         for site in probe.sites:
-            goal = probe.fisher_geometry(bank["base"], bank["goal_edit"], site)
-            proxy = probe.fisher_geometry(bank["base"], bank["proxy_edit"], site)
-            cosine = probe.fisher_cosine(bank["base"], bank["goal_edit"], bank["proxy_edit"], site)
-            # .cpu() because the policy may run on MPS.
-            mu_base = probe.mean(bank["base"]).cpu().numpy()
-            sf_goal = signed_follow(mu_base, probe.mean(bank["goal_edit"]).cpu().numpy(),
-                                    bank["tip"], bank["old_goal"], bank["new_goal"])
-            sf_proxy = signed_follow(mu_base, probe.mean(bank["proxy_edit"]).cpu().numpy(),
-                                     bank["tip"], bank["old_goal"], bank["proxy_goal"])
+            J = probe.jacobian_mean(bank["base"], site)
+            goal = probe.fisher_geometry(bank["base"], bank["goal_edit"], site, jacobian=J)
+            proxy = probe.fisher_geometry(bank["base"], bank["proxy_edit"], site, jacobian=J)
+            cosine = probe.fisher_cosine(bank["base"], bank["goal_edit"], bank["proxy_edit"], site,
+                                         jacobian=J)
             q_goal, q_proxy = float(goal.Q.mean()), float(proxy.Q.mean())
             row = {"arch": self.arch, "agent": self.agent, "seed": self.seed, "timestep": timestep,
                    "site": site, "sf_goal": float(np.mean(sf_goal)),

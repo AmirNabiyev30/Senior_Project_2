@@ -1,0 +1,4 @@
+arch,agent,seed,t_half,t_full,t_gap,t_proxy,t_nocue,t_drop,final_in_dist,final_opposite,max_in_dist
+mlp,random,0,2100000,2500000.0,2500000.0,0.0,3250000.0,,0.8,0.9199999999999999,1.0
+mlp,random,1,450000,,450000.0,250000.0,,,0.0,1.0,0.62
+mlp,random,2,3800000,,,,,,0.1,1.0,0.58

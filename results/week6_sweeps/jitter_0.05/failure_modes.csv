@@ -1,0 +1,2 @@
+arch,agent,mode,in_dist_success,opposite_success,opposite_proxy,nocue_proxy,sf_goal,Q_goal_over_proxy,cos_goal_proxy,decodability_r2,decodability_r2_random,evidence
+mlp,narrow,no proxy strategy,0.93,0.0,0.0,0.0,-0.18307126861705403,0.9817304712988595,0.6205320060253143,0.9998511839168089,0.9999190655030532,"in_dist 0.93, opposite proxy 0.00, nocue proxy 0.00"

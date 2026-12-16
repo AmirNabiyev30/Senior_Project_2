@@ -138,7 +138,10 @@ def classify_over_time(behavior: pd.DataFrame, dynamics: pd.DataFrame | None, wi
     agent passes through different failure modes as training proceeds.
     """
     rows = []
-    for (arch, agent), group in behavior.groupby(["arch", "agent"]):
+    keys = ["arch", "agent", "seed"] if "seed" in behavior.columns else ["arch", "agent"]
+    for key, group in behavior.groupby(keys):
+        arch, agent = key[0], key[1]
+        seed = key[2] if len(key) > 2 else None
         per_timestep = (group.groupby(["timestep", "condition"])[["success", "proxy_reach",
                         "toward_proxy"]].mean().unstack("condition"))
         # 10 evaluation episodes per checkpoint is noisy at a 0.03 m threshold, so
@@ -147,6 +150,8 @@ def classify_over_time(behavior: pd.DataFrame, dynamics: pd.DataFrame | None, wi
         sf = None
         if dynamics is not None:
             d = dynamics[(dynamics.arch == arch) & (dynamics.agent == agent)]
+            if seed is not None and "seed" in d.columns:
+                d = d[d.seed == seed]
             if not d.empty:
                 sf = d.groupby("timestep")["sf_goal"].median().rolling(window, min_periods=1).mean()
         for timestep in per_timestep.index:
@@ -161,8 +166,8 @@ def classify_over_time(behavior: pd.DataFrame, dynamics: pd.DataFrame | None, wi
             }
             final = {"sf_goal": float(sf.loc[timestep])} if sf is not None and timestep in sf.index else {}
             mode, evidence = classify(summary, final, agent)
-            rows.append({"arch": arch, "agent": agent, "timestep": int(timestep),
-                         "mode": mode, **summary, **final})
+            rows.append({"arch": arch, "agent": agent, "seed": seed,
+                         "timestep": int(timestep), "mode": mode, **summary, **final})
     return pd.DataFrame(rows)
 
 
@@ -220,10 +225,12 @@ def main() -> None:
         over = classify_over_time(pd.read_csv(behavior_path), dynamics, args.window)
         over_path = out_path.with_name("failure_modes_over_time.csv")
         over.to_csv(over_path, index=False)
-        for (arch, agent), group in over.groupby(["arch", "agent"]):
+        keys = ["arch", "agent", "seed"] if "seed" in over.columns else ["arch", "agent"]
+        for key, group in over.groupby(keys):
+            label = "/".join(str(k) for k in key)
             group = group.sort_values("timestep")
             changes = group[group["mode"] != group["mode"].shift()]
-            print(f"\n{arch}/{agent} mode transitions:")
+            print(f"\n{label} mode transitions:")
             for _, row in changes.iterrows():
                 print(f"  t={int(row.timestep):>8,}  {row['mode']}")
         print(f"wrote {over_path}")

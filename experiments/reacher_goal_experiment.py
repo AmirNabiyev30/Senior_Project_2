@@ -71,7 +71,8 @@ def sample_random_target(rng):
 class ReacherTask(gym.Wrapper):
     """Controls where the target goes and (optionally) which reward the agent is trained on."""
 
-    def __init__(self, target_mode="random", p_random=0.0, reward_mode="true", **env_kwargs):
+    def __init__(self, target_mode="random", p_random=0.0, reward_mode="true",
+                 jitter=JITTER, hide_goal_obs=False, **env_kwargs):
         # env_kwargs reach gym.make, e.g. render_mode/width/height/default_camera_config
         # for the pixel-observation path in reacher_pixels.py.
         super().__init__(gym.make("Reacher-v5", **env_kwargs))
@@ -80,6 +81,8 @@ class ReacherTask(gym.Wrapper):
         self.observation_space = spaces.Box(-np.inf, np.inf, self.env.observation_space.shape,
                                             np.float32)
         self.target_mode, self.p_random, self.reward_mode = target_mode, p_random, reward_mode
+        self.jitter = float(jitter)
+        self.hide_goal_obs = bool(hide_goal_obs)
         self.rng = np.random.default_rng(SEED)
         self.init_dist = 1.0
         if target_mode == "nocue":
@@ -95,9 +98,14 @@ class ReacherTask(gym.Wrapper):
         return self.env.unwrapped.get_body_com("target")[:2].copy()
 
     def _mask_goal_obs(self, obs):
-        """Remove target information from the observation in the ``nocue`` condition."""
+        """Remove target information from the observation.
+
+        Always masked in the ``nocue`` chance condition. ``hide_goal_obs=True``
+        masks it for any mode -- the state-without-target control where the goal
+        is still visible to an image encoder but absent from the state vector.
+        """
         obs = np.asarray(obs, dtype=np.float32)
-        if self.target_mode != "nocue":
+        if self.target_mode != "nocue" and not self.hide_goal_obs:
             return obs
         obs = obs.copy()
         obs[list(GOAL_OBS_DIMS)] = 0.0
@@ -114,9 +122,9 @@ class ReacherTask(gym.Wrapper):
         elif mode == "mixed":
             mode = "narrow"
         if mode == "narrow":
-            t = P + self.rng.uniform(-JITTER, JITTER, 2)
+            t = P + self.rng.uniform(-self.jitter, self.jitter, 2)
         elif mode == "opposite":
-            t = OPP + self.rng.uniform(-JITTER, JITTER, 2)
+            t = OPP + self.rng.uniform(-self.jitter, self.jitter, 2)
         elif mode == "nocue":
             t = PARKED.copy()
         else:

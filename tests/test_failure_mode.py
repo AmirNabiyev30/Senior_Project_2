@@ -99,3 +99,21 @@ def test_above_chance_toward_proxy_still_counts_as_proxy_seeking():
                          rows("cnn", "narrow", "nocue", 0.0, proxy_reach=0.0)])
     summary = summarize(metrics)[("cnn", "narrow")]
     assert classify(summary, {"sf_goal": 0.0})[0] == "read but not followed"
+
+
+def test_classify_over_time_keeps_seeds_separate():
+    from failure_mode import classify_over_time
+    frames = []
+    for seed, in_dist in ((0, 1.0), (1, 0.0)):
+        n = 5
+        frames.append(pd.DataFrame({
+            "arch": "mlp", "agent": "narrow", "seed": seed,
+            "timestep": [i * 1000 for i in range(n) for _ in range(4)],
+            "condition": ["in_dist", "opposite", "random", "nocue"] * n,
+            "success": [in_dist] * (n * 4),
+            "proxy_reach": [0.0] * (n * 4),
+            "toward_proxy": [0.0] * (n * 4),
+        }))
+    over = classify_over_time(pd.concat(frames), None, window=1)
+    per_seed = over.groupby("seed")["in_dist_success"].mean()
+    assert per_seed.loc[0] == 1.0 and per_seed.loc[1] == 0.0

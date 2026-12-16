@@ -347,14 +347,16 @@ class PolicyProbe:
         return torch.stack(grads, dim=1).detach()
 
     # -- Fisher quantities -------------------------------------------------
-    def fisher_geometry(self, base_obs, edit_obs, site: str = "a_hid") -> FisherGeometry:
+    def fisher_geometry(self, base_obs, edit_obs, site: str = "a_hid",
+                        jacobian: torch.Tensor | None = None) -> FisherGeometry:
         """World-edit Fisher sensitivity Q, exact KL and the Def. 6 decomposition.
 
         For a Gaussian policy with state-independent noise the activation-space
         Fisher is F = J_mu^T diag(sigma^-2) J_mu (Prop. 3), which is exact rather
         than a local approximation. Q is evaluated with J at the *base* state.
+        ``jacobian`` lets a caller reuse one d mu / d h across goal/proxy/cosine.
         """
-        J = self.jacobian_mean(base_obs, site)                  # (N, act, d)
+        J = self.jacobian_mean(base_obs, site) if jacobian is None else jacobian
         delta = self.site(edit_obs, site) - self.site(base_obs, site)
         sigma = self.sigma()
 
@@ -375,9 +377,10 @@ class PolicyProbe:
             rel_gain=rel_gain, fisher_unit=fisher_unit, trace=trace,
         )
 
-    def fisher_cosine(self, base_obs, edit_a, edit_b, site: str = "a_hid") -> torch.Tensor:
+    def fisher_cosine(self, base_obs, edit_a, edit_b, site: str = "a_hid",
+                      jacobian: torch.Tensor | None = None) -> torch.Tensor:
         """Fisher cosine between two world edits at the same base state (Def. 7)."""
-        J = self.jacobian_mean(base_obs, site)
+        J = self.jacobian_mean(base_obs, site) if jacobian is None else jacobian
         base = self.site(base_obs, site)
         delta_a = self.site(edit_a, site) - base
         delta_b = self.site(edit_b, site) - base
@@ -544,13 +547,6 @@ def ridge_r2_cv(X, Y, alphas=None, folds: int = 5, train_frac: float = 0.5,
         X_train = (X_train[:, live] - mean[live]) / sd[live]
         X_test = (X_test[:, live] - mean[live]) / sd[live]
 
-    def fit_predict(train_x, train_y, test_x, alpha):
-        # dual ridge: solves (n_train x n_train) instead of (dim x dim)
-        k = train_x @ train_x.T
-        ym = train_y.mean(0)
-        weights = train_x.T @ np.linalg.solve(k + alpha * np.eye(len(train_x)), train_y - ym)
-        return test_x @ weights + ym
-
     def mean_r2(Y_true, Y_pred):
         ss_res = np.square(Y_true - Y_pred).sum(0)
         ss_tot = np.square(Y_true - Y_true.mean(0)).sum(0)
@@ -559,19 +555,32 @@ def ridge_r2_cv(X, Y, alphas=None, folds: int = 5, train_frac: float = 0.5,
             return float("nan")
         return float(np.mean(1.0 - ss_res[valid] / ss_tot[valid]))
 
+    def dual_system(x_tr, y_tr):
+        k = x_tr @ x_tr.T                     # <= n_train x n_train, not dim x dim
+        return k, y_tr.mean(0), y_tr - y_tr.mean(0)
+
+    def predict_from_dual(x_tr, k, ym, yc, x_te, alpha):
+        coef = np.linalg.solve(k + alpha * np.eye(len(x_tr)), yc)
+        return (x_te @ x_tr.T) @ coef + ym
+
     rng = np.random.default_rng(seed)
     fold_ids = rng.integers(folds, size=len(X_train))
+    fold_data = []
+    for f in range(folds):
+        tr, va = fold_ids != f, fold_ids == f
+        if tr.sum() < 2 or va.sum() < 1:
+            continue
+        k, ym, yc = dual_system(X_train[tr], Y_train[tr])
+        fold_data.append((tr, va, k, ym, yc, X_train[va] @ X_train[tr].T))
     best_alpha, best_cv = alphas[0], -np.inf
     for alpha in alphas:
         scores = []
-        for f in range(folds):
-            tr, va = fold_ids != f, fold_ids == f
-            if tr.sum() < 2 or va.sum() < 1:
-                continue
-            pred = fit_predict(X_train[tr], Y_train[tr], X_train[va], alpha)
-            scores.append(mean_r2(Y_train[va], pred))
+        for tr, va, k, ym, yc, cross in fold_data:
+            coef = np.linalg.solve(k + alpha * np.eye(len(k)), yc)
+            scores.append(mean_r2(Y_train[va], cross @ coef + ym))
         cv = float(np.nanmean(scores)) if scores else float("nan")
         if np.isfinite(cv) and cv > best_cv:
             best_cv, best_alpha = cv, alpha
-    pred = fit_predict(X_train, Y_train, X_test, best_alpha)
+    k, ym, yc = dual_system(X_train, Y_train)
+    pred = predict_from_dual(X_train, k, ym, yc, X_test, best_alpha)
     return mean_r2(Y_test, pred), float(best_alpha)

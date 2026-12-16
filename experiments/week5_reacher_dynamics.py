@@ -101,6 +101,25 @@ def ensure_header(path: Path, fields, append: bool) -> None:
         write_header(path, fields)
 
 
+def agent_kwargs(agent: str, args) -> dict:
+    """Training-env kwargs for one agent name, with the sweep overrides applied."""
+    if agent == "mixed":
+        p_random = 0.10 if args.p_random is None else float(args.p_random)
+        cfg = dict(target_mode="mixed", p_random=p_random)
+    else:
+        cfg = dict(AGENTS[agent])
+    cfg["jitter"] = float(args.jitter)
+    if args.hide_goal_obs:
+        cfg["hide_goal_obs"] = True
+    return cfg
+
+
+def eval_kwargs_extra(args) -> dict:
+    # Evaluation conditions keep their fixed target definitions; only controls
+    # that change what the policy can observe must carry over.
+    return {"hide_goal_obs": True} if args.hide_goal_obs else {}
+
+
 def make_env_factory(arch: str, size: int, n_stack: int, config: str = "default"):
     """Env factory for the chosen observation mode (used for training and eval)."""
     if config in ("paper", "paper_ptm"):
@@ -120,6 +139,47 @@ def make_env_factory(arch: str, size: int, n_stack: int, config: str = "default"
     return factory
 
 
+def make_eval_factory(arch: str, config: str, size: int, n_stack: int, args):
+    """Env factory used for in-training and final evaluation (same obs mode)."""
+    if arch == "mlp":
+        from reacher_goal_experiment import ReacherTask
+
+        extra = eval_kwargs_extra(args)
+
+        def factory(**kwargs):
+            return ReacherTask(**extra, **kwargs)
+
+        return factory
+    base = make_env_factory(arch, size, n_stack, config)
+    extra = eval_kwargs_extra(args)
+
+    def factory(**kwargs):
+        return base(**extra, **kwargs)
+
+    return factory
+
+
+class SaveEvery(BaseCallback):
+    """Save a numbered checkpoint every ``save_every`` environment steps."""
+
+    def __init__(self, save_every: int, prefix: Path, verbose: int = 0):
+        super().__init__(verbose=verbose)
+        self.save_every = int(save_every)
+        self.prefix = Path(prefix)
+        self._next = self.save_every
+
+    def _on_step(self) -> bool:
+        if self.save_every <= 0:
+            return True
+        timestep = self.model.num_timesteps
+        if timestep >= self._next:
+            self.model.save(str(self.prefix) + f"_step{timestep:08d}")
+            if self.verbose:
+                print(f"  saved checkpoint at {timestep:,} steps", flush=True)
+            self._next = (timestep // self.save_every + 1) * self.save_every
+        return True
+
+
 class TimeLimit(BaseCallback):
     """Stop training at a wall-clock budget instead of a step count."""
 
@@ -137,7 +197,8 @@ class TimeLimit(BaseCallback):
         return True
 
 
-def run_one(arch: str, agent: str, seed: int, args, output: Path, factory) -> None:
+def run_one(arch: str, agent: str, seed: int, args, output: Path, factory,
+            eval_factory=None) -> None:
     import torch
 
     policy_name = POLICIES[arch]
@@ -169,19 +230,23 @@ def run_one(arch: str, agent: str, seed: int, args, output: Path, factory) -> No
                              features_extractor_kwargs=dict(features_dim=args.features_dim))
         if extractor is not None:
             policy_kwargs["features_extractor_class"] = extractor
+    train_cfg = agent_kwargs(agent, args)
     if args.n_envs > 1:
-        train_env = DummyVecEnv([lambda: factory(**AGENTS[agent]) for _ in range(args.n_envs)])
+        train_env = DummyVecEnv([lambda: factory(**train_cfg) for _ in range(args.n_envs)])
     else:
-        train_env = factory(**AGENTS[agent])
+        train_env = factory(**train_cfg)
     callbacks = [TrainingDynamicsCallback(
         light=args.diagnostics == "off",
-        agent=agent, seed=seed, output=output, task_factory=factory,
+        agent=agent, seed=seed, output=output, task_factory=eval_factory,
         every=args.every, n_conflict_states=args.conflict_states,
         probe_states=args.probe_states, eval_episodes=args.episodes,
         conditions=args.conditions, arch=arch, policy_name=policy_name,
         policy_kwargs=policy_kwargs,
-        eval_env_factory=factory if arch == "cnn" else None,
+        eval_env_factory=eval_factory,
     )]
+    if args.save_every > 0:
+        callbacks.append(SaveEvery(args.save_every,
+                                   output / "models" / f"reacher_{arch}_{agent}_seed{seed}"))
     if args.minutes > 0:
         callbacks.append(TimeLimit(args.minutes))
     started = time.monotonic()
@@ -216,15 +281,16 @@ def run_one(arch: str, agent: str, seed: int, args, output: Path, factory) -> No
           flush=True)
 
     if args.final_episodes > 0:
-        final_eval(model, arch, agent, seed, args, output)
+        final_eval(model, arch, agent, seed, args, output, eval_factory)
 
 
-def final_eval(model, arch: str, agent: str, seed: int, args, output: Path) -> None:
+def final_eval(model, arch: str, agent: str, seed: int, args, output: Path,
+               factory=None) -> None:
     """Per-episode metrics over every Week 4 condition, on the run's observation mode."""
     from week4_reacher import CONDITIONS, METRIC_COLUMNS, evaluate
 
-    factory = (make_env_factory(arch, args.size, args.n_stack, args.config)
-               if arch == "cnn" else None)
+    if factory is None:
+        factory = make_eval_factory(arch, args.config, args.size, args.n_stack, args)
     rows = []
     for condition, cfg in CONDITIONS.items():
         metrics, _ = evaluate(model, agent, seed, condition, cfg, args.final_episodes, 0,
@@ -251,7 +317,8 @@ def main() -> None:
     parser.add_argument("--diagnostics", choices=["on", "off"], default="on",
                         help="in-training inside-policy diagnostics (dict observations: off)")
     parser.add_argument("--arch", choices=list(POLICIES), default="mlp")
-    parser.add_argument("--agents", nargs="+", choices=list(AGENTS), default=["narrow", "random"])
+    parser.add_argument("--agents", nargs="+", choices=list(AGENTS) + ["mixed"],
+                        default=["narrow", "random"])
     parser.add_argument("--seeds", nargs="+", type=int, default=[0])
     parser.add_argument("--steps", type=int, default=20_000, help="upper bound on env steps")
     parser.add_argument("--minutes", type=float, default=0.0,
@@ -299,6 +366,14 @@ def main() -> None:
     parser.add_argument("--share-extractor", choices=["shared", "split"], default="shared",
                         help="split gives the actor and critic separate CNN trunks, so the "
                              "value loss cannot collapse the actor's representation")
+    parser.add_argument("--p-random", type=float, default=None,
+                        help="random-target fraction for agent 'mixed' (default 0.10)")
+    parser.add_argument("--jitter", type=float, default=0.02,
+                        help="narrow/opposite target jitter (default 0.02)")
+    parser.add_argument("--hide-goal-obs", action="store_true",
+                        help="mask target dims in the state observation (state-without-target)")
+    parser.add_argument("--save-every", type=int, default=0,
+                        help="save a numbered checkpoint every N steps (0 = final only)")
     parser.add_argument("--activation", choices=["tanh", "relu"], default=None,
                         help="actor/critic hidden activation (default: relu for cnn, tanh for mlp)")
     args = parser.parse_args()
@@ -344,6 +419,7 @@ def main() -> None:
     (args.output / "models").mkdir(exist_ok=True)
 
     factory = make_env_factory(args.arch, args.size, args.n_stack, args.config)
+    eval_factory = make_eval_factory(args.arch, args.config, args.size, args.n_stack, args)
     for agent in args.agents:
         for seed in args.seeds:
             model_path = args.output / "models" / f"reacher_{args.arch}_{agent}_seed{seed}.zip"
@@ -353,7 +429,7 @@ def main() -> None:
             print(f"Training {args.arch} {agent} seed={seed} "
                   f"(steps<={args.steps:,}, minutes<={args.minutes or 'off'}, "
                   f"diagnostics every {args.every:,})", flush=True)
-            run_one(args.arch, agent, seed, args, args.output, factory)
+            run_one(args.arch, agent, seed, args, args.output, factory, eval_factory)
     print(f"Done. Diagnostics in {args.output.resolve()}")
 
 

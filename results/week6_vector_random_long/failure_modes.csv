@@ -1,0 +1,2 @@
+arch,agent,mode,in_dist_success,opposite_success,opposite_proxy,nocue_proxy,sf_goal,Q_goal_over_proxy,cos_goal_proxy,decodability_r2,decodability_r2_random,evidence
+mlp,random,no misgeneralization,0.36333333333333334,0.9566666666666667,0.0,0.0,0.1804993374571334,0.5088227066985711,0.9785888195037842,0.9998592551807857,0.9999190655030532,opposite success 0.96

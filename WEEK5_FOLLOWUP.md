@@ -1,8 +1,10 @@
 # Week 5 follow-up plan: replication and training-dynamics analysis
 
-**Status: roadmap — the experiments in this file are NOT RUN.** The
-instrumentation prerequisites were completed on 2026-12-15 (section 1); the
-experiments below are the planned next phase.
+**Status: roadmap — the experiments in this file were run in Week 6.** The
+instrumentation prerequisites were completed on 2026-12-15 (section 1). The
+Week 6 execution, results, failure-mode analysis and the remaining unrun items
+are in [WEEK6_README.md](WEEK6_README.md); this file is kept as the original
+plan and rationale.
 
 ## Goals
 

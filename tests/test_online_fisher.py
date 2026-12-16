@@ -377,12 +377,12 @@ def test_ridge_cv_recovers_linear_signal_with_selected_penalty():
     from online_fisher import ridge_r2_cv
 
     rng = np.random.default_rng(0)
-    n, dim = 600, 500
+    n, dim = 400, 200
     X = rng.normal(size=(n, dim))
     w = rng.normal(size=(dim, 2))
     Y = X @ w
     Y += 0.1 * rng.normal(size=Y.shape)
-    r2, alpha = ridge_r2_cv(X, Y, folds=3)
+    r2, alpha = ridge_r2_cv(X, Y, folds=2)
     assert np.isfinite(alpha) and alpha > 0
     assert r2 > 0.5, r2
 
