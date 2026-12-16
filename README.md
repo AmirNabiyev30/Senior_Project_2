@@ -116,6 +116,50 @@ gaps are multi-seed/better-converged paper CNN runs, recovery/rewiring
 experiments, a true paper benchmark (Procgen/ManiSkill need hardware we do not
 have), and the separate Fisher-regularized PPO study.
 
+
+## Individual Contribution — Mahdi Mahin
+
+### Code Contributions
+
+I contributed **1,162 lines of Python code across 12 files** for the Reacher, Hopper, PushToMarker, Fisher analysis, testing, and visualization components of our project.
+
+My main contributions included:
+
+- **Reacher:** Implemented target relocation, different training configurations, evaluation conditions, and success metrics.
+- **Hopper:** Implemented physics-shift experiments involving gravity, friction, and body mass.
+- **PushToMarker:** Developed a simplified 2D object-pushing environment and evaluated different training configurations.
+- **Fisher Analysis:** Worked on policy sensitivity calculations and evaluating how agents respond to target changes.
+- **Visualization and Testing:** Created graphs, processed experimental results, and tested calculations and plotting functions.
+
+### AI Assistance Disclosure
+
+AI tools assisted with selected functions involving mathematical implementation, debugging, experiment evaluation, and data analysis.
+
+| File | AI-Assisted Functions | Lines | Reason for AI Assistance |
+|---|---|---|---|
+| `experiments/fisher_analysis.py` | `fingertip_jacobian()`, `analyze()` | 68–73, 92–144 | Help with MuJoCo Jacobian calculations, Fisher analysis, and mathematical implementation. |
+| `analysis/reacher_fisher_probe.py` | `gaussian_fisher_projection()`, `actor_mean()` | 20–24, 27–33 | Help understanding Fisher equations and implementing policy calculations using PyTorch. |
+| `analysis/plot_week4.py` | `reacher_figures()` | 61–87 | Help organizing evaluation results and generating comparison graphs using Matplotlib. |
+| `experiments/week4_reacher.py` | `evaluate()` | 39–92 | Help debugging evaluation loops and recording results consistently across training seeds. |
+| `experiments/reacher_goal_experiment.py` | `reset()`, `step()` | 106–131, 133–138 | Help with Gymnasium environment modifications, target relocation, and reward calculations. |
+| `experiments/baseline_shift_test.py` | `make_env()`, `evaluate()` | 30–37, 40–65 | Help modifying MuJoCo physics parameters and checking performance measurements. |
+
+AI assistance was used for specific technical tasks involving mathematical calculations, implementation support, debugging, and visualization. The listed functions received AI assistance but were not necessarily generated entirely by AI.
+
+### Generated Experimental Data
+
+The repository previously contained approximately 67,000 lines, most of which came from automatically generated CSV files containing training and evaluation results.
+
+These CSV records were produced by running our Python experiments rather than manually written as source code.
+
+To keep the repository organized, the larger experimental logs were compressed into `results/raw_logs.zip` instead of being deleted. Summary results, figures, and Python scripts remain accessible.
+
+The archived data can be restored using the extraction instructions in the **Raw result logs** section below.
+
+---
+
+
+
 ## License
 
 Our code is released under the MIT License (see `LICENSE`).
