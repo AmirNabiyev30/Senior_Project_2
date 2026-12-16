@@ -194,8 +194,8 @@ def plot_dynamics(path: Path, out: Path, agents=None, site: str | None = None,
             fig, ax = plt.subplots(figsize=(5.8, 3.8))
             _curve_panel(ax, _agg(d_global, metric), metric, metric, agents)
             ax.axhline(0.0, color="black", lw=0.8, ls=":")
-            ax.set_title(f"{metric} of the goal edit (action, global)", fontsize=10)
-            fig.suptitle(f"{title} over training (mean +/- 1 SEM over seeds)")
+            ax.set_title(f"{title} over training\n(action space, mean +/- 1 SEM over seeds)",
+                         fontsize=10)
             fig.tight_layout()
             fig.savefig(out / f"week6_align_{metric}.png", dpi=160)
             plt.close(fig)
@@ -213,9 +213,15 @@ def plot_dynamics(path: Path, out: Path, agents=None, site: str | None = None,
                 ax.set_yscale("symlog", linthresh=1e-6)
             if metric in ("cos_goal_proxy", "sf_goal", "sf_proxy"):
                 ax.axhline(0.0, color="black", lw=0.8, ls=":")
+            label = s
             if metric == "Q_goal_over_proxy":
                 ax.axhline(1.0, color="black", lw=0.8, ls=":")
-            ax.set_title(s, fontsize=10)
+                positive = stats["mean"][stats["mean"] > 0]
+                if len(agents) > 1 and len(positive) and positive.max() > 20 * positive.min():
+                    ax.set_yscale("symlog", linthresh=1.0)
+                    ax.set_ylim(bottom=0.1, top=positive.max() * 3)
+                    label = f"{s} (symlog y)"
+            ax.set_title(label, fontsize=10)
         fig.suptitle(f"{title} over training (mean +/- 1 SEM over seeds)")
         fig.tight_layout()
         fig.savefig(out / f"week6_align_{metric}.png", dpi=160)

@@ -55,6 +55,39 @@ the narrow target.
   state-containing sites are saturated at R²≈1 even at init; the image-branch
   sites `conv1..h_fc` are the only informative read probes.
 
+## Figures
+
+Each experiment has a one-image overview plus per-metric plots in its directory.
+
+**E1 — dense vector MLP (1 M, 3 seeds)**
+
+![E1 overview](figures/week6_overview/dense_dynamics_overview.png)
+
+**E2 — causal sweeps (500 k, 3 seeds)**
+
+![E2 overview](figures/week6_overview/sweeps_overview.png)
+
+**E3/E5 — long vector runs (4 M, 3 seeds)**
+
+![E3/E5 overview](figures/week6_overview/long_controls_overview.png)
+
+**E4 — paper-configuration CNN (3 h)**
+
+![E4 overview](figures/week6_overview/paper_cnn_overview.png)
+
+Per-metric figures:
+
+* `figures/week6_vector_dense/` — E1 (`week6_behavior_success.png`,
+  `week6_behavior_proxy.png`, `week6_align_sf_goal.png`,
+  `week6_align_Q_goal_over_proxy.png`, `week6_align_cos_goal_proxy.png`,
+  `week6_state_saliency.png`, `week6_health.png`, `week6_decodability.png`, …)
+* `figures/week6_sweeps/` — one plot per sweep factor
+  (`week6_sweeps_p_random.png`, `week6_sweeps_jitter.png`,
+  `week6_sweeps_gamma.png`, `week6_sweeps_ent.png`)
+* `figures/week6_vector_{random,narrow,mixed}_long/` — E3/E5 per-run dynamics
+* `figures/week6_paper_ptm/` — E4 per-metric plots including all six sites
+  (`conv1`, `conv2`, `h_pre`, `h_fc`, `h_concat`, `a_hid`)
+
 ## E1 — dense vector-MLP training dynamics (1 M, 3 seeds)
 
 Final 100-episode evaluation (mean over seeds; `results/week6_vector_dense/mlp_episode_metrics.csv`):
@@ -373,6 +406,7 @@ python experiments/week5_reacher_dynamics.py --config paper_ptm --agents narrow 
     --save-every 300000 --output results/week6_paper_ptm
 
 # analyses
+python analysis/week6_overview.py --output figures/week6_overview
 python analysis/week6_dynamics.py --input results/week6_vector_dense --output figures/week6_vector_dense
 python analysis/week6_mechanism.py --input results/week6_vector_dense
 python analysis/failure_mode.py --metrics results/week6_vector_dense --over-time
