@@ -158,6 +158,44 @@ The archived data can be restored using the extraction instructions in the **Raw
 
 ---
 
+## Individual Contribution — Amir Nabiyev
+
+### Code Contributions
+
+I contributed **4,368 lines of Python code across 18 files** covering the Week 5 training-time diagnostics, the pixel/CNN observation and paper-style encoder, the goal-absent control, the failure-mode classifier, checkpoint probing, and the Week 6 replication experiments and analyses.
+
+My main contributions included:
+
+- **Week 5 training-time diagnostics:** implemented the policy-Fisher (`Q`), signed follow, Fisher cosine, decodability, and input-saliency measurements logged during PPO training (`analysis/online_fisher.py`, `analysis/training_diagnostics.py`, `analysis/plot_training_dynamics.py`).
+- **Pixel and paper-style observations:** implemented the pixel Reacher environment, the NatureCNN observation pipeline, and the paper-style `rgb128 + state` encoder with `conv1`, `conv2`, `h_pre`, `h_fc`, `h_concat`, `a_hid` taps (`experiments/reacher_pixels.py`).
+- **Goal-absent (nocue) control and causal controls:** fixed the goal-cue-absent condition and added target jitter, `p_random`, and goal-hidden observation variants (`experiments/reacher_goal_experiment.py`).
+- **Failure-mode analysis and checkpoint probing:** implemented the failure-mode classifier and over-time classifier (`analysis/failure_mode.py`) and the checkpoint probe with a random-init control (`analysis/checkpoint_probe.py`, `analysis/eval_checkpoint.py`).
+- **Week 6 experiments and analyses:** ran the dense 1 M/4 M vector sweeps, the 500 k causal sweeps, and the 3-hour paper-configuration CNN, and wrote the transition, mechanism, and overview analyses (`analysis/week6_*.py`).
+
+### AI Assistance Disclosure
+
+AI tools were used mainly to help **run the experiments** and to **make the experiment code work after bugs**. In practice this was: setting up and monitoring the long training runs and sweeps, and debugging/fixing failures in the training, diagnostics, evaluation, and plotting code (for example a diagnostics checkpoint-scheduling bug, a leak in the goal-absent control, a tanh head that saturated on CNN features, and a decodability probe that gave negative held-out R² at wide conv sites). The research question, experiment design, and interpretation of the results are my own.
+
+| File | AI-Assisted Functions | Lines | Reason for AI Assistance |
+|---|---|---|---|
+| `experiments/week5_reacher_dynamics.py` | `TimeLimit`, `SaveEvery`, `run_one()`, `main()` | 162–198, 200–310, 311–437 | Help running long experiments: wall-clock stopping, periodic checkpoint saving, and sweep/config flags. |
+| `experiments/week5_reacher_dynamics.py` | activation default in `run_one()`/`main()` | 205–206, 397–401 | Fix: a tanh head saturated on the CNN's ReLU features and the diagnostics returned zero. |
+| `analysis/training_diagnostics.py` | `next_diagnostic_timestep()`, `_on_step()` | 64–66, 243–252 | Fix: diagnostics were scheduled on vector-env calls (`n_calls`) instead of environment steps, spacing checkpoints out by `n_envs`. |
+| `experiments/reacher_goal_experiment.py` | `_mask_goal_obs()`, `reset()` | 99–135 | Fix: the goal-absent (`nocue`) control still contained the target in the state observation. |
+| `analysis/online_fisher.py` | `ridge_r2_cv()` | 507–586 | Fix: probing fixed-alpha ridge at wide conv sites gave negative held-out R²; added CV alpha and `zfix` scaling. |
+| `analysis/failure_mode.py` | `classify_over_time()` | 133–173 | Fix: the over-time classifier averaged all seeds together; made it per-seed. |
+| `analysis/checkpoint_probe.py` | `build_bank()`, `main()` | 36–190 | Help probing saved checkpoints with the random-init and noise-target controls. |
+| `analysis/eval_checkpoint.py` | `main()` | 29–84 | Help evaluating intermediate checkpoints (the final paper-CNN checkpoint had collapsed). |
+| `analysis/week6_dynamics.py`, `analysis/week6_mechanism.py`, `analysis/week6_sweeps.py`, `analysis/week6_overview.py` | analysis and plotting functions | 1–337, 1–185, 1–137, 1–296 | Help turning the run CSVs into transition/mechanism tables and figures. |
+
+AI assistance was used for running the experiments and fixing bugs in the experiment code; the listed functions received AI assistance but were not necessarily generated entirely by AI.
+
+### Generated Experimental Data
+
+The Week 6 results under `results/week6_*` (episode metrics, behaviour logs, training dynamics, checkpoint probes, failure-mode tables, and figures) are outputs of the experiment scripts above rather than hand-written data. Model checkpoints and per-checkpoint saliency images are excluded from git by `.gitignore` to keep the repository size manageable.
+
+---
+
 
 
 ## License
